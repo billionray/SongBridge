@@ -10,7 +10,8 @@ export async function readQQPlaylist(link:string){
   if(!/^\d{1,20}$/.test(id))throw Error('未找到 QQ 音乐歌单 ID，请复制完整歌单地址');
  }
  const endpoint='https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&format=json&disstid='+id;
- const response=await fetch(endpoint,{headers:{Referer:'https://y.qq.com/'},redirect:'error',signal:AbortSignal.timeout(20000)});
+ // Workers supports manual redirects. Reject 3xx here without following the Location.
+ const response=await fetch(endpoint,{headers:{Referer:'https://y.qq.com/'},redirect:'manual',signal:AbortSignal.timeout(20000)});
  if(!response.ok)throw Error('QQ 音乐暂时无法访问，请稍后重试');
  const data=await response.json();
  const playlist=data.cdlist?.[0];

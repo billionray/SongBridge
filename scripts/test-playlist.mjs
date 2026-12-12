@@ -22,11 +22,21 @@ const complete=await (await read('123')).json();assert.equal(complete.tracks.len
 globalThis.fetch=async()=>Response.json({code:200,result:{name:'部分歌曲',trackIds:[{id:1},{id:2}],tracks:[{id:2,name:'后来'}]}});
 const partial=await (await read('123')).json();
 assert.deepEqual(partial.missingIds,['1']);assert.equal(partial.tracks[0].entryId,'2');
-globalThis.fetch=async url=>{
+globalThis.fetch=async (url,options)=>{
  assert.equal(new URL(url).searchParams.get('disstid'),'456');
+ assert.equal(options.redirect,'manual');
  return Response.json({code:0,cdlist:[{dissname:'测试',songnum:2,songlist:[{songmid:'mid',songname:'晴天',singer:[{name:'周杰伦'}],interval:160}]}]});
 };
 const qq=await (await POST(new Request('https://local/api/playlist',{method:'POST',body:JSON.stringify({platform:'qq',link:'https://y.qq.com/n/ryqq/playlist/456'})}))).json();
 assert.equal(qq.total,2);assert.equal(qq.tracks[0].duration,160000);assert.match(qq.warning,/完整性未确认/);
+let redirects=0;
+globalThis.fetch=async ()=>{
+ redirects++;
+ return Response.redirect('https://example.org/',302);
+};
+const redirected=await POST(new Request('https://local/api/playlist',{method:'POST',body:JSON.stringify({platform:'qq',link:'456'})}));
+assert.equal(redirected.status,400);
+assert.match((await redirected.json()).error,/QQ 音乐暂时无法访问/);
+assert.equal(redirects,1);
 globalThis.fetch=realFetch;
 console.log('PASS: playlist URLs, invalid input, fixed upstream, normalized metadata, partial results, private and empty playlists');
