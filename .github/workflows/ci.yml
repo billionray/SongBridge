@@ -18,6 +18,7 @@ jobs:
             package-lock.json
             browser-helper/package-lock.json
       - run: npm ci && npm ci --prefix browser-helper
+      - run: npx --no-install tsc --noEmit
       - run: npm run build && npm test && node scripts/test-spotify.mjs
       - run: node scripts/test-deployment.mjs
       - run: node --test browser-helper/tests.mjs browser-helper/*.test.mjs

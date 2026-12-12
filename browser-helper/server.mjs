@@ -1,7 +1,7 @@
 import {siteOrigins} from './origins.mjs';
 import {resolvePlayerTarget} from './target-playlist.mjs';
 import {platformAction,searchPlayer,writePlayer,readList} from './platform-player.mjs';
-import {importBatch,recoverUnsubmitted} from './batch.mjs';
+import {importBatch,recoverUnsubmitted,markPending,TargetError} from './batch.mjs';
 import {readPlayer} from './spotify-player.mjs';
 import http from 'node:http';
 import {randomBytes,createHash} from 'node:crypto';
@@ -13,7 +13,7 @@ import {chromium} from 'playwright-core';
 import {detectProxy,browserProxy} from './proxy.mjs';
 import {matchTrack,prepare,rank} from './matching.mjs';
 import {reading} from './reading.mjs';
-import {validateJob,needsContinuedMatch} from './policy.mjs';
+import {validateJob,needsContinuedMatch,protocol,reconcile,selected} from './policy.mjs';
 import {findTarget,readMembers,confirmMember} from './membership.mjs';
 import {search,retryRead,japaneseCatalog,locateSelected,openSongMenu,openPlaylistMenu,resolveTargetButton,playlistId,createFromSong,waitForAddFeedback} from './web.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url)),dir=path.join(root,'.state');
@@ -57,6 +57,7 @@ if(job){
  let restored=0;
  for(const [index,e] of Object.entries(job.entries)){
   if(recoverUnsubmitted(e))restored++;
+  if(e.status==='pending'&&e.checked){e.checked=false;restored++}
   const track=job.playlist.tracks[index];
   if(track?.artist?.trim()==='亜咲花'&&e.candidate?.artist?.trim().toLowerCase()==='asaka'&&e.reading?.artist?.trim().toLowerCase()==='a sakihana'){
    const readingOverride={...e.reading,artist:'Asaka'};
@@ -91,32 +92,70 @@ const session=playerSession(()=>chromium.launchPersistentContext(path.join(dir,'
  ...browserOptions(),headless:false,chromiumSandbox:true,viewport:null,proxy:browserProxy(detectProxy().url)
 }));
 const {getPage}=session;
-const run=fn=>{if(running)throw Error('正在执行，请先暂停当前操作');running=true;stopping=false;Promise.resolve().then(fn).catch(e=>{message=e.message;if(job)job.phase='error'}).finally(async()=>{await save().catch(e=>{message='保存进度失败：'+e.message});running=false})};
+let operation=0;
+const run=fn=>{
+ if(running)throw Error('正在执行，请先暂停当前操作');
+ running=true;stopping=false;operation++;
+ Promise.resolve().then(fn).catch(e=>{
+  message=stopping?'已暂停，请核对进度后继续。':e.message;
+  if(job)job.phase=stopping?'paused':'error';
+ }).finally(async()=>{
+  await save().catch(e=>{message='保存进度失败：'+e.message});
+  running=false;
+ });
+};
+function checkActive(){
+ if(stopping)throw Error('已暂停');
+}
+// Persist intent before an external click. A pause during the save cancels the click.
+async function beforeClick(entry,creating=false){
+ checkActive();
+ const previous=entry&&{...entry},attempted=job.creationAttempted;
+ if(entry)markPending(entry);
+ if(creating)job.creationAttempted=true;
+ try{
+  await save();
+  checkActive();
+ }catch(error){
+  if(entry){
+   for(const key of Object.keys(entry))delete entry[key];
+   Object.assign(entry,previous);
+  }
+  job.creationAttempted=attempted;
+  throw new TargetError(error.message);
+ }
+}
 let matching=false;
 function status(platform=targetPlatform){
  const active=platform===targetPlatform;
- return {protocol:12,running,matching:active&&matching,message:active?message:running?'助手正在处理其他平台的任务':messages.get(platform)||'助手已连接',job:active?job:jobs.get(platform)};
+ const tasks=platforms.flatMap(key=>{
+  const saved=key===targetPlatform?job:jobs.get(key);
+  return saved?[{platform:key,name:saved.playlist.name}]:[];
+ });
+ return {protocol,running,operation,activePlatform:running?targetPlatform:null,tasks,matching:active&&matching,
+  message:active?message:running?'助手正在处理其他平台的任务':messages.get(platform)||'助手已连接',job:active?job:jobs.get(platform)};
 }
 async function playerTarget(page,create){
- if(job.target)return job.target;
- const target=await resolvePlayerTarget(page,targetPlatform,job.playlist.name,create&&!job.creationAttempted,async()=>{
-  job.creationAttempted=true;await save();
- });
+ checkActive();
+ const target=await resolvePlayerTarget(page,targetPlatform,job.playlist.name,
+  create&&!job.target&&!job.creationAttempted,()=>beforeClick(null,true),checkActive);
+ if(job.target&&target?.url!==job.target.url)throw new TargetError('已保存的目标歌单发生变化，请重新核对');
  if(!target&&create)throw Error('未找到已提交创建的同名歌单，请在播放器中核对名称后重试');
  job.target=target;await save();return target;
 }
 async function importPlayerEntries(indices){
  const page=await getPage(),target=await playerTarget(page,true);
- const seen=new Set();
+ const seen=new Set(),submitted=new Set();
  await importBatch({indices,entries:job.entries,save,stopped:()=>stopping,processTrack:async(i,e)=>{
   const id=e.candidate.id;
   if(seen.has(id)){confirmMember(e,seen,target);return}
+  if(submitted.has(id)){markPending(e);return}
   message='正在导入：'+job.playlist.tracks[i].name;
   const result=await writePlayer(page,targetPlatform,target.url,[id],()=>{},async()=>{
-   e.status='pending';await save();
-  });
+   await beforeClick(e);submitted.add(id);
+  },target.name);
   seen.add(id);
-  if(result.added)e.status='pending';
+  if(result.added)markPending(e);
   confirmMember(e,seen,target);
  }});
  job.phase=stopping?'paused':'complete';message=stopping?'已暂停，可继续导入。':'导入结束，请查看每首歌曲的结果。';
@@ -126,9 +165,9 @@ async function recheck(){
  if(targetPlatform!=='apple'){
   const page=await getPage(),target=await playerTarget(page,false);
   if(!target){message='未找到同名歌单，可以继续导入。';return}
-  const list=await readList(page,targetPlatform,target.url),ids=new Set(list.tracks.map(t=>t.id));
+  const list=await readList(page,targetPlatform,target.url),ids=new Set(list.memberIds??list.tracks.map(t=>t.id));
   for(const e of Object.values(job.entries))if(['matched','pending','shelved'].includes(e.status))confirmMember(e,ids,target);
-  await save();message='已核对目标歌单，共 '+ids.size+' 首。';return;
+  await save();message=list.complete?'已核对目标歌单，共 '+ids.size+' 首。':'仅核对已读取的 '+ids.size+' 首，目标清单不完整，请再试。';return;
  }
  const p=await getPage();
  let target=job.target;
@@ -138,12 +177,13 @@ async function recheck(){
  }
  if(!target){message='未找到同名歌单，可以继续导入。';return}
  job.target=target;
- let count=0;
+ let count=0,complete=false;
  for(const delay of [0,3500]){
   if(stopping)break;
   if(delay)await p.waitForTimeout(delay);
   await p.goto(target.url,{waitUntil:'domcontentloaded',timeout:20000});
-  const members=await readMembers(p,target,n=>{message='正在核对目标歌单，已读取 '+n+' 首'},()=>stopping);
+  const result=await readMembers(p,target,n=>{message='正在核对目标歌单，已读取 '+n+' 首'},()=>stopping);
+  const {members}=result;complete=result.complete;
   count=members.length;
   const ids=new Set(members.map(s=>s.id));
   for(const e of Object.values(job.entries)){
@@ -152,7 +192,7 @@ async function recheck(){
   await save();
   if(!Object.values(job.entries).some(e=>['pending','shelved'].includes(e.status)))break;
  }
- message='已核对本次读取到的 '+count+' 首歌曲，可以继续导入剩余项。';
+ message=complete?'已核对 '+count+' 首歌曲，可以继续导入剩余项。':'仅核对已读取的 '+count+' 首，目标清单不完整，请再试。';
 }
 async function scan(...args){
  matching=true;
@@ -163,26 +203,31 @@ async function scanTracks(mode,index,override,resume=false){
  const indices=job.playlist.tracks.map((_,i)=>i).filter(i=>{
   const e=job.entries[i];if(resume)return needsContinuedMatch(e);
   if(['added','existing','pending','shelved'].includes(e?.status))return false;
-  if(e?.userReviewed)return false;
+  if(e?.userReviewed&&index==null)return false;
   return index!=null?i===index:!e?.candidate;
  });
  if(!indices.length){job.phase='review';message='没有待匹配歌曲';return}
  for(const [position,i] of indices.entries()){
   if(stopping)break;
-  if(job.entries[i]?.userReviewed)continue;
+  const original=job.entries[i];
+  if(original?.userReviewed&&original.checked!==false&&index==null)continue;
   message='正在匹配 '+(position+1)+' / '+indices.length;
   try{
    const track=job.playlist.tracks[i];
    async function* pages(term){
-    if(targetPlatform!=='apple'){yield await session.read(p=>searchPlayer(p,targetPlatform,term),()=>stopping);return}
+    if(targetPlatform!=='apple'){yield await session.read(p=>searchPlayer(p,targetPlatform,term,()=>stopping),()=>stopping);return}
     for(const expanded of [false,true]){if(stopping)return;yield await session.read(p=>search(p,term,expanded,()=>stopping),()=>stopping)}
    }
    const decision=await matchTrack(track,mode,reading,pages,override,()=>stopping,targetPlatform==='apple'?ids=>session.read(p=>japaneseCatalog(p,ids),()=>stopping):undefined);
    if(stopping)break;
-   if(job.entries[i]?.userReviewed)continue;
-   const {ordered,...match}=decision;job.entries[i]={...match,reading:override,mode,status:decision.candidate?'matched':ordered.length?'review':'unmatched',candidates:ordered};if(match.candidate)auto++;else if(ordered.length)review++;else missing++;errors=0;
+   if(job.entries[i]!==original)continue;
+   const {ordered,...match}=decision;
+   const previous=original?.previous;
+   const changed=previous?{previous,checked:false,risk:'credits',reason:'来源信息已变化，请重新核对。'+match.reason}:{};
+   job.entries[i]={...match,...changed,reading:override,mode,status:decision.candidate?'matched':ordered.length?'review':'unmatched',candidates:ordered};
+   if(match.candidate&&!previous)auto++;else if(ordered.length)review++;else missing++;errors=0;
   }
-  catch(e){if(job.entries[i]?.userReviewed)continue;failed++;if(job.entries[i]?.candidate)job.entries[i].error=e.message;else job.entries[i]={status:'search_error',error:e.message};if(++errors>=3){await save();throw Error('连续三次搜索失败，已暂停。请检查目标播放器网页后继续匹配。')}}
+  catch(e){if(job.entries[i]!==original)continue;failed++;if(job.entries[i]?.candidate)job.entries[i].error=e.message;else job.entries[i]={status:'search_error',error:e.message,previous:original?.previous};if(++errors>=3){await save();throw Error('连续三次搜索失败，已暂停。请检查目标播放器网页后继续匹配。')}}
   await save();
  }
  job.lastScan={mode,auto,review,missing,failed};
@@ -190,62 +235,70 @@ async function scanTracks(mode,index,override,resume=false){
 }
 async function apply(indices){
  if(!job||!Array.isArray(indices)||!indices.length)throw Error('请先选择歌曲');
- const chosen=[...new Set(indices)];if(chosen.some(i=>!Number.isInteger(i)||!job.entries[i]?.candidate||!['matched','pending'].includes(job.entries[i].status)))throw Error('选择包含未匹配歌曲，请重新核对');
- for(const [key,e] of Object.entries(job.entries)){if(e.status==='pending'&&!chosen.includes(Number(key)))e.status='shelved'}
+ const selection=new Set(indices);
+ const chosen=[...selection];
+ if(chosen.some(i=>!Number.isInteger(i)||!job.entries[i]?.candidate||!selected(job.entries[i]))){
+  throw Error('选择或匹配状态已改变，请重新核对');
+ }
+ for(const [key,e] of Object.entries(job.entries)){
+  if(e.status==='pending'&&!selection.has(Number(key))){e.status='shelved';e.checked=false}
+ }
  await save();
  if(targetPlatform!=='apple')return importPlayerEntries(chosen);
  const p=await getPage();await p.goto('https://music.apple.com/cn/new',{waitUntil:'domcontentloaded'});
  await p.getByRole('button',{name:'我的账户',exact:true}).waitFor({state:'visible',timeout:45000});
- job.phase='checking';message='正在读取同名歌单及已有歌曲…';let target=job.target?.name===job.playlist.name?job.target:null;
- if(!target){try{target=await findTarget(p,job.playlist.name)}catch{message='将通过歌曲菜单查找目标歌单。'}}
- let members=[];
- if(target){try{members=await readMembers(p,target,(count,total)=>{message='正在核对目标歌单，已读取 '+count+(total?' / '+total:'')+' 首'},()=>stopping)}catch(err){message='未能读取目标歌单，继续处理已选歌曲：'+err.message}}
- let memberIds=new Set(members.map(s=>s.id));
- job.target=target;await save();
- let uniqueUrl;
- async function uniqueInLibrary(){
-  if(uniqueUrl&&uniqueUrl===target?.url)return true;
-  const tab=await p.context().newPage();
-  try{
-   const found=await findTarget(tab,job.playlist.name);
-   if(!found||target&&playlistId(found.url)!==playlistId(target.url))return false;
-   target=found;job.target=found;
-   uniqueUrl=target.url;return true;
-  }finally{await tab.close()}
+ job.phase='checking';message='正在读取同名歌单及已有歌曲…';
+ let target=await findTarget(p,job.playlist.name);
+ checkActive();
+ if(job.target&&(!target||!playlistId(job.target.url)||playlistId(job.target.url)!==playlistId(target.url))){
+  throw new TargetError('已保存的目标歌单发生变化，请重新核对');
  }
+ if(!target&&job.creationAttempted)throw new TargetError('已尝试创建歌单，尚未找到目标，请稍后重新核对');
+ let memberIds=new Set();
+ async function loadTarget(){
+  const result=await readMembers(p,target,(count,total)=>{
+   message='正在核对目标歌单，已读取 '+count+(total?' / '+total:'')+' 首';
+  },()=>stopping);
+  checkActive();
+  if(!result.complete)throw new TargetError('目标歌单读取不完整，已停止写入。请重新核对。');
+  memberIds=new Set(result.members.map(s=>s.id));
+ }
+ if(target)await loadTarget();
+ job.target=target;await save();
  let processed=0;
  const submitted=new Set();
  async function confirmPending(){
   if(!target)return;
   await p.goto(target.url,{waitUntil:'domcontentloaded',timeout:20000});
-  const read=await readMembers(p,target,count=>{message='正在核对目标歌单，已读取 '+count+' 首'},()=>stopping);
-  memberIds=new Set(read.map(s=>s.id));
+  await loadTarget();
   for(const e of Object.values(job.entries))if(['pending','shelved'].includes(e.status))confirmMember(e,memberIds,target);
   await save();
  }
  await importBatch({indices:chosen,entries:job.entries,save,stopped:()=>stopping,processTrack:async(i,e)=>{
    if(processed&&processed%25===0&&submitted.size&&target){
-    try{await confirmPending()}catch(err){message='阶段核对未完成：'+err.message}
+    try{await confirmPending()}catch(err){throw new TargetError('阶段核对未完成：'+err.message)}
     if(stopping)return;
    }
    message='正在处理 '+(++processed)+' / '+chosen.length+'：'+job.playlist.tracks[i].name;
    if(confirmMember(e,memberIds,target))return;
-   if(submitted.has(e.candidate.id)){e.status='pending';return}
+   if(submitted.has(e.candidate.id)){markPending(e);return}
+   if(!target&&job.creationAttempted)throw new TargetError('已尝试创建歌单，请先核对目标再继续');
    const button=await retryRead(async()=>{
     const c=await locateSelected(p,job.playlist.tracks[i],e);
     await p.getByRole('button',{name:'我的账户',exact:true}).waitFor({timeout:16000});
     await openSongMenu(p,c);await openPlaylistMenu(p);
     await p.getByRole('button',{name:'新歌单',exact:true}).waitFor({timeout:8000});
     if(target)await p.getByRole('menu').last().getByRole('button',{name:job.playlist.name,exact:true}).first().waitFor({timeout:5000});
-    return resolveTargetButton(p,job.playlist.name,target,uniqueInLibrary);
+    return resolveTargetButton(p,job.playlist.name,target);
    },ms=>p.waitForTimeout(ms),()=>stopping);
    if(stopping)return;
-   const beforeSubmit=async()=>{e.status='pending';delete e.notSubmitted;delete e.error;await save()};
+   const beforeSubmit=async(creating=false)=>{
+    await beforeClick(e,creating);
+    submitted.add(e.candidate.id);
+   };
    if(button){await beforeSubmit();await button.click()}
-   else if(!target&&!job.creationAttempted)await createFromSong(p,job.playlist.name,async()=>{job.creationAttempted=true;await beforeSubmit()});
-   else if(!target){await uniqueInLibrary();throw Error('已提交创建，菜单尚未显示目标歌单，可重试本曲')}
-   else throw Error('歌单菜单未加载目标');
-   submitted.add(e.candidate.id);
+   else if(!target&&!job.creationAttempted)await createFromSong(p,job.playlist.name,()=>beforeSubmit(true));
+   else throw new TargetError('歌单菜单未加载目标，请重新核对');
    if(button)await waitForAddFeedback(p);
    else{
      await p.getByRole('main').getByRole('heading',{name:job.playlist.name,exact:true}).waitFor({timeout:10000});
@@ -284,8 +337,17 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='GET'&&req.url==='/status')return reply(200,status(platform));
   if(req.method==='GET'&&req.url==='/spotify-progress')return reply(200,{message});
   if(req.method!=='POST')return reply(404,{error:'Not found'});
-  let body='';for await(const c of req){body+=c;if(Buffer.byteLength(body)>5e6)throw Error('请求超过 5 MB')};const d=JSON.parse(body||'{}');
-  if(req.url==='/stop'&&platform===targetPlatform&&running){stopping=true;message='正在结束当前步骤…';return reply(200,status())}
+  const chunks=[];let size=0;
+  for await(const chunk of req){
+   size+=chunk.length;
+   if(size>5e6)throw Error('请求超过 5 MB');
+   chunks.push(chunk);
+  }
+  const d=JSON.parse(Buffer.concat(chunks,size).toString('utf8')||'{}');
+  if(req.url==='/stop'){
+   if(platform!==targetPlatform||!running||d.operation!==operation)throw Error('运行任务已改变，请刷新进度后重试');
+   stopping=true;message='正在结束当前步骤…';return reply(200,status());
+  }
   if((running&&platform!==targetPlatform)||handlingAction)throw Error('助手正在处理其他操作');
   if(!running)activate(platform);
   handlingAction=true;
@@ -293,7 +355,7 @@ const server=http.createServer(async(req,res)=>{
 
   if(running&&!(matching&&req.url==='/select'))throw Error('正在执行，请先暂停当前操作');
   if(['/player-login','/player-read'].includes(req.url)){
-   running=true;
+   running=true;stopping=false;operation++;
    try{
     const act=p=>platformAction(p,req.url,d);
     return reply(200,await session.read(act));
@@ -302,7 +364,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(req.url==='/spotify-player'){
    if(typeof d.id!=='string'||!/^[A-Za-z0-9]{22}$/.test(d.id))throw Error('Spotify 歌单 ID 无效');
-   running=true;stopping=false;
+   running=true;stopping=false;operation++;
    try{
     message='正在打开 Spotify 播放器…';
     const result=await session.read(tab=>readPlayer(tab,d.id,(n,total)=>{if(stopping)throw Error('已停止读取');message='Spotify 已读取 '+n+' / '+total+' 项'}),()=>stopping);
@@ -322,16 +384,19 @@ const server=http.createServer(async(req,res)=>{
   }else if(req.url==='/shelve'){
    if(d.hash!==job?.hash)throw Error('任务已改变');
    const e=job.entries[d.index];if(!['pending','shelved'].includes(e?.status))throw Error('歌曲状态已改变');
-   e.status=d.shelved?'shelved':'pending';await save();
+   e.status=d.shelved?'shelved':'pending';e.checked=!d.shelved;await save();
   }else if(req.url==='/recheck'){if(!job||d.hash!==job.hash)throw Error('任务已改变');run(recheck)
   }else if(req.url==='/scan'){
    const playlist=validateJob(d.playlist);const hash=createHash('sha256').update(JSON.stringify(playlist)).digest('hex');
-   if(job&&(job.playlist.source?.platform??'netease')===playlist.source.platform&&(!job.playlist.source?.url||!playlist.source.url||job.playlist.source.url===playlist.source.url)&&job.playlist.name===playlist.name&&JSON.stringify(job.playlist.tracks.map(({id,name,artist,album})=>[id,name,artist,album]))===JSON.stringify(playlist.tracks.map(({id,name,artist,album})=>[id,name,artist,album]))){job.hash=hash;job.playlist=playlist}
-   if(job?.hash!==hash){if(job)await writeFile(path.join(dir,targetPlatform+'-previous-job.json'),JSON.stringify(job));job={hash,playlist,entries:{},creationAttempted:false,phase:'ready'}}
+   if(d.index!=null&&(!job||job.hash!==d.hash||!Number.isInteger(d.index)||!playlist.tracks[d.index]))throw Error('任务已改变，请重新核对');
+   if(job?.hash!==hash){
+    if(job)await writeFile(path.join(dir,targetPlatform+'-previous-job.json'),JSON.stringify(job));
+    job=reconcile(job,playlist,hash);
+   }
    await save();run(()=>scan(['auto','smart','romaji'].includes(d.mode)?d.mode:'exact',d.index,d.reading));
   }else if(req.url==='/select'){
    if(d.hash!==job?.hash)throw Error('任务已改变，请刷新进度后重试');
-   const e=job.entries[d.index];if(e&&['pending','added','existing'].includes(e.status))throw Error('这首歌曲已处理或待核对，不能更换候选');const c=e?.candidates?.find(c=>c.id===d.id);if(!c)throw Error('候选不存在');e.candidate=c;e.status='matched';e.checked=true;e.userReviewed=true;e.reason="已手动选择";e.risk="none";await save();
+   const e=job.entries[d.index];if(e&&['pending','added','existing'].includes(e.status))throw Error('这首歌曲已处理或待核对，不能更换候选');const c=e?.candidates?.find(c=>c.id===d.id);if(!c)throw Error('候选不存在');job.entries[d.index]={...e,candidate:c,status:'matched',checked:true,userReviewed:true,reason:'已手动选择',risk:'none'};await save();
   }else if(req.url==='/import'){if(d.hash!==job?.hash)throw Error('任务已改变，请刷新进度后重试');run(()=>apply(d.indices))}
   else return reply(404,{error:'Not found'});
   reply(200,status());
@@ -340,5 +405,13 @@ const server=http.createServer(async(req,res)=>{
 });
 server.listen(port,'127.0.0.1',()=>console.log(`SongBridge 浏览器助手\n连接码：${code}\n保持此窗口打开，在 SongBridge 的“浏览器导入”中输入连接码。\n关闭窗口即可停止助手。`));
 server.on('error',async e=>{console.error(e.message);await lock.close();await unlink(path.join(dir,'helper.lock'));process.exit(1)});
-async function close(){stopping=true;await session.close()?.catch(()=>{});await lock.close();await unlink(path.join(dir,'helper.lock')).catch(()=>{});server.close();process.exit()}
-process.on('SIGINT',close);process.on('SIGTERM',close);
+export async function close(){
+ stopping=true;
+ await session.close()?.catch(()=>{});
+ await saving;
+ await lock.close();
+ await unlink(lockPath).catch(()=>{});
+ server.close();
+}
+async function shutdown(){await close();process.exit()}
+process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);

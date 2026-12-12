@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {validateJob} from '../browser-helper/policy.mjs';
 import {readFile} from 'node:fs/promises';
 import {build} from 'esbuild';
 import {browserOptions} from '../browser-helper/platform.mjs';
@@ -18,6 +19,8 @@ const lists=readFileContent('Playlist1.json',JSON.stringify(data));assert.equal(
 assert.deepEqual(lists[0].tracks.map(t=>[t.entryId,t.id]),[['1','123'],['2','123'],['4','']]);
 assert.match(lists[0].warning,/播客 1 条、信息缺失 1 条/);
 assert.deepEqual(normalizePlaylist(JSON.parse(JSON.stringify(lists[0]))).tracks,lists[0].tracks);
+const backup={...lists[0],missingIds:['skipped']};
+assert.deepEqual(normalizePlaylist(validateJob(backup)),backup);
 assert.equal(fromText('歌\t人\t碟\r下一首\t人\t碟','TXT').tracks.length,2);
 const sp=await moduleFor('app/spotify.ts'),id='a'.repeat(22);
 assert.equal(sp.playlistId('spotify:playlist:'+id),id);assert.equal(sp.playlistId('https://open.spotify.com/playlist/'+id+'?si=x'),id);

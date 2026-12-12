@@ -10,7 +10,7 @@ try{
   const link=host+(sp?'/playlist/'+ 'P'.repeat(22):'/playlist?list=PL123');
   const ids=['A','B'].map(c=>c.repeat(sp?22:11)),saved=[ids[0]];
   const page=await browser.newPage();
-  let duplicate=false,created='';
+  let duplicate=false,created='',partial=true;
   await page.route(host+'/**',async route=>{
    const u=new URL(route.request().url());let html='';
    if(u.pathname==='/collection/playlists'||u.pathname==='/library/playlists'){
@@ -22,7 +22,7 @@ try{
      '<div role="row" aria-rowindex="'+(i+2)+'"><a href="/track/'+id+'" data-testid="internal-track-link"><span dir="auto">Song</span><span data-testid="track-artists">Artist</span><span data-testid="track-album">Album</span></a><a href="/artist/a">Artist</a><a href="/album/a">Album</a></div>':
      '<ytmusic-responsive-list-item-renderer><a href="/watch?v='+id+'">Song</a><a href="/channel/a">Artist</a></ytmusic-responsive-list-item-renderer>').join('');
     html=sp?'<title>Test | Spotify</title><div role="grid" data-testid="playlist-tracklist" aria-rowcount="'+(saved.length+1)+'">'+rows+'</div>':
-     '<ytmusic-responsive-header-renderer><h1>Test</h1><span>99 tracks</span></ytmusic-responsive-header-renderer><ytmusic-playlist-shelf-renderer><ytmusic-responsive-list-item-renderer unplayable><a href="/watch?v=CCCCCCCCCCC">Grey item</a></ytmusic-responsive-list-item-renderer>'+rows+'</ytmusic-playlist-shelf-renderer>';
+     '<ytmusic-responsive-header-renderer><h1>Test</h1><span>'+(partial?99:saved.length+1)+' tracks</span></ytmusic-responsive-header-renderer><ytmusic-playlist-shelf-renderer><ytmusic-responsive-list-item-renderer unplayable><a href="/watch?v=CCCCCCCCCCC">Grey item</a></ytmusic-responsive-list-item-renderer>'+rows+'</ytmusic-playlist-shelf-renderer>';
    }else if(u.pathname==='/save'){saved.push(ids[1]);return route.fulfill({body:'ok'})}
    else html=sp?'<main><button data-testid="more-button">More</button><button role="menuitem">Add to playlist</button><button role="menuitem" onclick="fetch(\'/save\')">Test</button></main>':
     '<ytmusic-player-bar><ytmusic-menu-renderer><button>Menu</button></ytmusic-menu-renderer></ytmusic-player-bar><ytmusic-menu-service-item-renderer>Save to playlist</ytmusic-menu-service-item-renderer><ytmusic-playlist-add-to-option-renderer onclick="fetch(\'/save\')"><span>Test</span></ytmusic-playlist-add-to-option-renderer>';
@@ -60,6 +60,13 @@ try{
    const read=await platformAction(page,'/player-read',{platform,link});
    assert.deepEqual(read.tracks.map(t=>t.id),saved);
    assert.match(read.warning,/跳过 1 条灰色条目/);
+   assert.equal(read.tracks[0].entryId,'2');
+   assert.equal(read.complete,false);
+   let attempts=0;
+   await assert.rejects(writePlayer(page,platform,link,[ids[1]],()=>{},()=>attempts++),/不完整/);
+   assert.equal(attempts,0);
+   partial=false;
+   assert.deepEqual(await writePlayer(page,platform,link,['CCCCCCCCCCC'],()=>{}),{added:0,skipped:1});
   }
   const write=()=>writePlayer(page,platform,link,[...ids,ids[1]],()=>{});
   assert.deepEqual(await write(),{added:1,skipped:2});

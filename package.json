@@ -1,6 +1,6 @@
 {
   "name": "songbridge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,7 +10,7 @@
     "install:ci": "npm install --prefer-offline --no-audit --no-fund",
     "build": "node scripts/build-light.mjs",
     "dev": "node scripts/preview-light.mjs",
-    "test": "node scripts/test-playlist.mjs",
+    "test": "node scripts/test-playlist.mjs && node --experimental-test-module-mocks scripts/test-helper-server.mjs",
     "prebuild": "python3 scripts/package-helper.py"
   },
   "dependencies": {

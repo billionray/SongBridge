@@ -33,9 +33,10 @@ test('同名菜单优先目标 ID；缺少 ID 时仅在资料库核实唯一后�
  const first=button('p.other'),right=button('p.target'),unknown=button(),hidden=button(null,false);
  const page=items=>({getByRole:()=>({last:()=>({getByRole:()=>({all:async()=>items})})})});
  const saved={url:'https://music.apple.com/library/playlist/p.target'};
- const resolve=(items,unique)=>resolveTargetButton(page(items),'j-pop',saved,async()=>unique);
- assert.equal(await resolve([first,right],false),right);assert.equal(await resolve([hidden,unknown],false),unknown);
- assert.equal(await resolve([unknown,button()],true),unknown);await assert.rejects(resolve([unknown,button()],false));
- assert.equal(await resolveTargetButton(page([right,right]),'j-pop',null,async()=>false),right);
- await assert.rejects(resolve([first],true));assert.equal(await resolve([],true),null);
+ const resolve=items=>resolveTargetButton(page(items),'j-pop',saved);
+ assert.equal(await resolve([first,right]),right);
+ assert.equal(await resolve([hidden,unknown]),unknown);
+ await assert.rejects(resolve([unknown,button()]),/多个同名/);
+ await assert.rejects(resolveTargetButton(page([right,right]),'j-pop',null),/未经资料库/);
+ await assert.rejects(resolve([first]));assert.equal(await resolve([]),null);
 });

@@ -1,3 +1,11 @@
+export class TargetError extends Error {}
+export function markPending(entry){
+ entry.status='pending';
+ entry.checked=false;
+ delete entry.notSubmitted;
+ delete entry.error;
+}
+
 export async function importBatch({indices, entries, processTrack, save, stopped}) {
   for (const index of indices) {
     if (stopped()) break;
@@ -7,6 +15,7 @@ export async function importBatch({indices, entries, processTrack, save, stopped
       delete entry.error;
       delete entry.notSubmitted;
     } catch (error) {
+      if(error instanceof TargetError || stopped())throw error;
       // The caller persists pending immediately before a write. Earlier errors are retryable.
       if(entry.status==='matched')entry.notSubmitted=true;
       entry.error = error.message;

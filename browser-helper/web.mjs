@@ -1,4 +1,5 @@
 import {originalQuery,searchText} from './matching.mjs';
+import {TargetError} from './batch.mjs';
 import {songId} from './core.mjs';
 
 export const songRows=page=>page.locator('[data-testid="section-container"][aria-label="歌曲"], [data-testid="section-container"][aria-label="Songs"]').locator('[data-testid="track-lockup"]');
@@ -73,7 +74,7 @@ export function playlistId(value){
  const id=String(value||'').match(/^(?:https:\/\/music\.apple\.com)?\/(?:[a-z]{2}\/)?library\/playlist\/(p\.[\w-]+)\/?(?:[?#].*)?$/i);
  return id?.[1]||(/^p\.[\w-]+$/.test(value)?value:null);
 }
-export async function resolveTargetButton(page,name,target,uniqueInLibrary){
+export async function resolveTargetButton(page,name,target){
  const buttons=page.getByRole('menu').last().getByRole('button',{name,exact:true});
  const visible=[];
  for(const item of await buttons.all()){
@@ -83,15 +84,16 @@ export async function resolveTargetButton(page,name,target,uniqueInLibrary){
   visible.push({item,id:values.map(playlistId).find(Boolean)});
  }
  if(!visible.length)return null;
- const wanted=playlistId(target?.url);
+ if(!target)throw new TargetError('菜单中出现了未经资料库核对的同名歌单，请重新核对');
+ const wanted=playlistId(target.url);
  if(wanted){
   const exact=visible.find(v=>v.id===wanted);
   if(exact)return exact.item;
-  if(visible.some(v=>v.id))throw Error('菜单中的歌单 ID 与已保存的目标不符');
+  if(visible.some(v=>v.id))throw new TargetError('菜单中的歌单 ID 与已保存的目标不符');
  }
- if(visible.length===1||visible[0].id&&visible.every(v=>v.id===visible[0].id))return visible[0].item;
- if(visible.every(v=>!v.id)&&await uniqueInLibrary())return visible[0].item;
- throw Error('无法区分多个同名目标，请在资料库核对歌单名称');
+ // The caller has already verified uniqueness in the library for this batch.
+ if(visible.length===1&&!visible[0].id&&target.url)return visible[0].item;
+ throw new TargetError('无法区分多个同名目标，请在资料库核对歌单名称');
 }
 export async function waitForAddFeedback(page){
  // Give Apple time to finish the write before navigating away.

@@ -1,7 +1,7 @@
 export type Platform='netease'|'spotify'|'apple'|'qq'|'ytmusic'|'text';
 export type Source={platform:Platform;url?:string};
 export type Song={entryId:string;id:string;name:string;artist:string;album:string;duration?:number;isrc?:string;artists?:string[]};
-export type Playlist={schemaVersion:1;source:Source;name:string;tracks:Song[];warning?:string};
+export type Playlist={schemaVersion:1;source:Source;name:string;tracks:Song[];warning?:string;total?:number;missingIds?:string[]};
 const platforms=['netease','spotify','apple','qq','ytmusic','text'];
 export function normalizePlaylist(data:any, fallback:Source={platform:'netease'}):Playlist{
  if(data.schemaVersion!==undefined&&data.schemaVersion!==1)throw Error('不支持这个清单版本');
@@ -17,7 +17,10 @@ export function normalizePlaylist(data:any, fallback:Source={platform:'netease'}
    ...(Number.isFinite(t.duration)?{duration:t.duration}:{}),...(typeof t.isrc==='string'?{isrc:t.isrc}:{}),
    ...(Array.isArray(t.artists)&&t.artists.every((v:any)=>typeof v==='string')?{artists:[...t.artists]}:{})};
  });
- return {schemaVersion:1,name:String(data.name||'我的歌单'),source:{platform:source.platform,...(typeof source.url==='string'?{url:source.url}:{})},tracks};
+ return {schemaVersion:1,name:String(data.name||'我的歌单'),source:{platform:source.platform,...(typeof source.url==='string'?{url:source.url}:{})},tracks,
+  ...(typeof data.warning==='string'?{warning:data.warning}:{}),
+  ...(Number.isInteger(data.total)?{total:data.total}:{}),
+  ...(Array.isArray(data.missingIds)?{missingIds:data.missingIds.map(String)}:{})};
 }
 export function fromText(text:string,name:string){
  const rows=text.replace(/^\uFEFF/,'').split(/\r\n|\r|\n/).filter(row=>row.trim());
@@ -40,6 +43,7 @@ export function spotifyItems(name:string,rows:any[],url?:string):Playlist{
   tracks.push({entryId:String(i+1),id:item.id??(uri.startsWith('spotify:track:')?uri.slice(14):''),name:title,artists,artist:artists.join(' / '),album:item.album?.name??item.albumName??'',duration:item.duration_ms,isrc:item.external_ids?.isrc});
  });
  const p=normalizePlaylist({name,source:{platform:'spotify',url},tracks});
+ p.total=rows.length;
  p.warning='可迁移 '+tracks.length+' 首；本地曲目 '+local+' 条，跳过播客 '+episodes+' 条、信息缺失 '+missing+' 条。';
  return p;
 }

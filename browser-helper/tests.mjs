@@ -71,3 +71,33 @@ test('目标 ID 确认已提交和搁置项；部分读取不撤销既有确认'
   assert.equal(confirmMember(e,new Set(),target),false);assert.equal(e.status,'added');
  }
 });
+
+test('只清除元数据变化行的旧匹配，历史手选和已提交版本需要再次确认',async()=>{
+ const {reconcile,sameTrack,selected}=await import('./policy.mjs');
+ const t={id:'1',name:'A',artist:'Singer',artists:['Singer'],duration:100000,isrc:'OLD'};
+ const playlist=validateJob({name:'Test',tracks:[t,t]});
+ const old={status:'matched',candidate:{id:'A'}};
+ for(const patch of [{isrc:'NEW'},{duration:130000},{artists:['Other']}]){
+  const next=validateJob({name:'Test',tracks:[{...t,...patch},t]});
+  assert.equal(sameTrack(playlist.tracks[0],next.tracks[0],0),false);
+  const job={playlist,entries:{0:old,1:old}};
+  const updated=reconcile(job,next,'next');
+  assert.equal(updated.entries[0],undefined);
+  assert.equal(updated.entries[1],old);
+  for(const change of [{userReviewed:true},{status:'pending'},{status:'added'},{status:'existing'}]){
+   job.entries[0]={...old,...change};
+   const row=reconcile(job,next,'next').entries[0];
+   assert.equal(row.previous.candidate.id,'A');
+   assert.equal(selected(row),false);
+   assert.equal(row.candidate,undefined);
+  }
+ }
+});
+
+test('只读播放器搜索允许一次超时重试，暂停后不重试',async()=>{
+ const {searchPlayer}=await import('./platform-player.mjs');
+ let attempts=0;
+ const page={goto:async(_,opts)=>{attempts++;assert.equal(opts.timeout,45000);throw Error('Timeout')},waitForTimeout:async()=>{}};
+ await assert.rejects(searchPlayer(page,'spotify','One'),/Timeout/);assert.equal(attempts,2);
+ await assert.rejects(searchPlayer(page,'spotify','One',()=>true),/Timeout/);assert.equal(attempts,3);
+});

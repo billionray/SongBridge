@@ -49,8 +49,9 @@ export async function readPlayer(page,id,progress=()=>{}){
   },gap);
   await page.waitForTimeout(attempts?850:170);
  }
- const name=(await page.title()).split(' - playlist by ')[0].replace(/\s*\| Spotify$/,'').trim()||'Spotify 歌单';
+ const heading=page.locator('main h1').first();
+ const name=(await heading.count()?(await heading.innerText()).trim():'')||(await page.title()).split(' - playlist by ')[0].replace(/\s*\| Spotify$/,'').trim()||'Spotify 歌单';
  const tracks=[...found.values()].sort((a,b)=>a.index-b.index).filter(t=>!t.episode).map(t=>({entryId:String(t.index),id:t.id,name:t.name,artists:t.artists,artist:t.artists.join(' / '),album:t.album}));
  if(total&&!tracks.length)throw Error('播放器未加载可识别的曲目，请稍后再次读取');
- return {schemaVersion:1,name,source:{platform:'spotify',url},tracks,warning:'播放器已核对 '+found.size+' / '+total+' 项，可迁移 '+tracks.length+' 首。'+(found.size<total?'清单不完整，尚有 '+(total-found.size)+' 项未读取。':'')};
+ return {schemaVersion:1,name,source:{platform:'spotify',url},tracks,total,complete:found.size===total&&tracks.every(t=>!!t.id),warning:'播放器已核对 '+found.size+' / '+total+' 项，可迁移 '+tracks.length+' 首。'+(found.size<total?'清单不完整，尚有 '+(total-found.size)+' 项未读取。':'')};
 }

@@ -1,7 +1,7 @@
 // Resolve destinations in the signed-in library; public catalog search also includes other people's lists.
 import {playlistUrl} from './platform-player.mjs';
 
-export async function resolvePlayerTarget(page,platform,name,create,beforeCreate){
+export async function resolvePlayerTarget(page,platform,name,create,beforeCreate,checkActive=()=>{}){
  const spotify=platform==='spotify';
  const library=spotify?'https://open.spotify.com/collection/playlists':'https://music.youtube.com/library/playlists';
  await page.goto(library,{waitUntil:'domcontentloaded'});
@@ -15,6 +15,7 @@ export async function resolvePlayerTarget(page,platform,name,create,beforeCreate
  // Library grids may load additional results as the user scrolls.
  let previous='',stable=0;
  for(let step=0;step<500;step++){
+  checkActive();
   const snapshot=await links.evaluateAll(nodes=>nodes.map(a=>({
    href:a.href,names:[a.textContent,a.getAttribute('aria-label'),a.title,a.closest('[data-testid="card-click-handler"]')?.querySelector('[data-encore-id="cardTitle"]')?.textContent]
   })));
@@ -43,7 +44,8 @@ export async function resolvePlayerTarget(page,platform,name,create,beforeCreate
   control=page.getByRole('menuitem',{name:/playlist|歌单|播放列表/i}).first();
  }
  await control.waitFor();
- await beforeCreate();
+ checkActive();
+ if(spotify)await beforeCreate();
  await control.click();
  if(spotify){
   await page.waitForURL(u=>u.pathname.includes('/playlist/'));
@@ -52,7 +54,11 @@ export async function resolvePlayerTarget(page,platform,name,create,beforeCreate
  const dialog=page.getByRole('dialog').or(page.locator('ytmusic-playlist-form')).first();
  const title=dialog.locator('input:not([type=hidden])').first();
  await title.fill(name);
- await dialog.getByRole('button',{name:/^(save|create|保存|创建|建立)$/i}).click();
+ const submit=dialog.getByRole('button',{name:/^(save|create|保存|创建|建立)$/i});
+ await submit.waitFor({state:'visible'});
+ checkActive();
+ if(!spotify)await beforeCreate();
+ await submit.click();
  await dialog.waitFor({state:'hidden'});
  if(spotify){
   await page.getByRole('heading',{name,exact:true}).first().waitFor();

@@ -8,12 +8,20 @@ export function confirmMember(entry,ids,target){
 }
 export const containsSong=(songs,candidate)=>!!candidate?.id&&songs.some(s=>s.id===candidate.id);
 async function trackScroll(rows,step){
- return rows.first().evaluate((row,step)=>{
+ return rows.first().evaluate(async(row,step)=>{
   let owner=row.parentElement;
   while(owner&&!(owner.scrollHeight>owner.clientHeight+5&&/(auto|scroll)/.test(getComputedStyle(owner).overflowY)))owner=owner.parentElement;
   owner=owner||document.scrollingElement;
-  if(step==='reset')owner.scrollTop=0;
-  else owner.scrollTop+=owner.clientHeight*(step==='back'?-.35:.7);
+  if(step==='reset'){
+   if(owner.scrollTop>0){
+    const start=row.getAttribute('data-row'),deadline=performance.now()+3000;
+    owner.scrollTop=0;
+    // The previous window may remain mounted until the virtual grid handles scroll.
+    do{
+     await new Promise(resolve=>setTimeout(resolve,50));
+    }while(performance.now()<deadline&&start!==null&&Number(start)>1&&row.isConnected&&row.getAttribute('data-row')===start);
+   }
+  }else owner.scrollTop+=owner.clientHeight*(step==='back'?-.35:.7);
   return owner.scrollTop+owner.clientHeight>=owner.scrollHeight-3;
  },step);
 }
@@ -39,7 +47,13 @@ export async function findTarget(page,name){
  }
  await scroll(page,true);let stable=0,prev='';const found=new Map();
  for(let n=0;n<500;n++){
-  const items=await cards(page).evaluateAll(ns=>ns.map((el,i)=>({name:el.querySelector('[data-testid="product-lockup-title"]')?.textContent?.trim(),position:el.closest('[data-testid="lockup-virtual-scrolling-row"]')?.style.top+'|'+[...el.closest('[data-testid="lockup-virtual-scrolling-row"]').querySelectorAll('[data-testid="product-lockup"]')].indexOf(el)})));
+  const items=await cards(page).evaluateAll(ns=>ns.map(el=>{
+   const row=el.closest('[data-testid="lockup-virtual-scrolling-row"]');
+   const href=el.querySelector('a[href*="/library/playlist/"]')?.pathname;
+   const position=href||[row.style.top||row.offsetTop,[...row.querySelectorAll('[data-testid="product-lockup"]')].indexOf(el)].join('|');
+   return {name:el.querySelector('[data-testid="product-lockup-title"]')?.textContent?.trim(),position};
+  }));
+  uniqueTarget(items.filter(item=>item.name===name.trim()));
   for(const item of items)if(item.name===name.trim())found.set(item.position,item);
   uniqueTarget([...found.values()]);
   const pos=await scroll(page);const sig=JSON.stringify([pos,items]);stable=sig===prev?stable+1:0;prev=sig;
@@ -61,11 +75,15 @@ export async function readMembers(page,target,progress=()=>{},stopped=()=>false)
  const main=page.getByRole('main');
  await main.getByRole('heading',{name:target.name,exact:true}).waitFor({timeout:10000});
  if(new URL(page.url()).pathname.replace(/^\/[a-z]{2}\//,'/')!==new URL(target.url).pathname.replace(/^\/[a-z]{2}\//,'/'))throw Error('目标歌单已改变');
- const count=(await main.innerText()).match(/(?:^|\n)\s*([\d,]+)\s*(?:首歌(?:曲)?|songs?\b)/i);
+ const contents=await main.innerText();
+ const count=contents.match(/(?:^|\n)\s*([\d,]+)\s*(?:首歌(?:曲)?|songs?\b)/i);
  const expected=count?Number(count[1].replaceAll(',','')):null;
  const grid=main.getByRole('grid').first();
  const rows=grid.locator('[data-testid="track-list-item"]');
- try{await rows.first().waitFor({state:'attached',timeout:5000})}catch{return []}
+ try{await rows.first().waitFor({state:'attached',timeout:5000})}catch{
+  const empty=expected===0||(expected===null&&/^(?:此歌单为空|此播放列表为空|this playlist is empty)[。.!！]?$/im.test(contents));
+  return {members:[],expected,complete:empty&&!stopped()};
+ }
  await trackScroll(rows,'reset');
  const collected=new Map();
  let stagnant=0,lastSignature='';
@@ -78,7 +96,9 @@ export async function readMembers(page,target,progress=()=>{},stopped=()=>false)
   if(!current.length)break;
   for(const row of current){
    const id=row.urls.map(songId).find(Boolean);
-   if(id)collected.set(row.index??id,{id});
+   const key=row.index??id;
+   if(id&&collected.has(key)&&collected.get(key).id!==id)throw Error('目标歌单顺序已改变，请重新核对');
+   if(id)collected.set(key,{id});
   }
   progress(collected.size,expected);
   if(expected&&collected.size>=expected)break;
@@ -108,5 +128,6 @@ export async function readMembers(page,target,progress=()=>{},stopped=()=>false)
    observer.observe(owner,{childList:true,subtree:true,attributes:true});
   }),{last:current.at(-1),timeout:bottom?[4000,5000,8000][stagnant]:2500});
  }
- return [...collected.values()];
+ const members=[...collected.values()];
+ return {members,expected,complete:!stopped()&&expected!==null&&expected>0&&members.length===expected};
 }

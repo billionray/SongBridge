@@ -24,7 +24,12 @@ try{
   });
   render();
  });
- const members=await readMembers(page,{name:'测试',url:page.url()});
+ const {members,complete}=await readMembers(page,{name:'测试',url:page.url()});
+ assert.equal(complete,false,'未知总数时仅能核对已读取成员');
+ await page.locator('main h1').evaluate(el=>el.insertAdjacentHTML('afterend','<p>442 首歌曲</p>'));
+ const verified=await readMembers(page,{name:'测试',url:page.url()});
+ assert.equal(verified.complete,true,'读到 '+verified.members.length+' / '+verified.expected+'，首行 '+verified.members[0]?.id);
+ assert.deepEqual(verified.members,members);
  assert.deepEqual(members.map(s=>s.id),Array.from({length:442},(_,i)=>String(10000+i)));console.log('PASS 200 → 400 → 442 with delayed loads, recycled rows, track 401 present');
 }finally{await browser.close()}
 
