@@ -2,19 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {prepare,rank,originalQuery,matchTrack} from './matching.mjs';
 import {reading} from './reading.mjs';
-import {selected} from './policy.mjs';
+import {selected,needsReview,needsContinuedMatch} from './policy.mjs';
 
 const song=(name,artist,extra={})=>({id:'good',name,artist,...extra});
-test('严格匹配保留低置信推荐，宽松匹配可勾选，手动决定优先',async()=>{
+test('唯一候选、替代版本、署名和时长差异均保留自动勾选与核对提醒',async()=>{
  const track=song('One','Alpha',{duration:180000});
  for(const candidate of [song('Other','Alpha'),song('One','Beta'),song('One (Live)','Alpha'),song('One','Alpha / Beta'),song('One','Alpha',{duration:380000})]){
   const result=await matchTrack(track,'auto',reading,async function*(){yield [candidate]});
   const e={...result,status:'matched'};
   assert.equal(e.candidate?.id,'good',candidate.name);
-  assert.equal(selected(e),false,e.reason);
-  assert.equal(selected(e,'relaxed'),true);
+  assert.equal(needsReview(e),true,e.reason);
+  assert.equal(selected(e),true,e.reason);
+  assert.equal(needsContinuedMatch(e),false);
   assert.equal(selected({...e,checked:true}),true);
-  assert.equal(selected({...e,checked:false},'relaxed'),false);
+  assert.equal(selected({...e,checked:false}),false);
  }
 });
 test('时长差异超过四秒时继续读取展开页，优先选中时长接近的版本',async()=>{

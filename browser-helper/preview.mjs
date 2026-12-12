@@ -60,9 +60,7 @@ export function classify(job,target,ids,includeCompleted=false){
   if(!id)group=e?.status==='review'?'review':'missing';
   else if(!switching&&ids.has(id)&&(completed||uncertain))group='existing';
   else if(uncertain&&(switching||!selected(e)))group='pending';
-  else if(!(selected(e,job.selectionMode)||switching&&completed&&includeCompleted)){
-   group=e.status==='matched'&&e.checked==null&&needsReview(e)?'review':'unselected';
-  }
+  else if(!(selected(e)||switching&&completed&&includeCompleted))group='unselected';
   else if(unresolved.has(id)&&!approvedRetries.has(id))group='pending';
   else if(seen.has(id)||approvedRetries.has(id)&&!uncertain)group='duplicate';
   else{
@@ -108,7 +106,7 @@ export async function inspectDestination(page,platform,job,choice,checkActive,pr
   const e=job.entries[i];
   return [e?.status,e?.candidate?.id,e?.checked,e?.risk];
  });
- const signature=createHash('sha256').update(JSON.stringify([platform,job.hash,job.selectionMode,choice,target,rows,members])).digest('hex');
+ const signature=createHash('sha256').update(JSON.stringify([platform,job.hash,choice,target,rows,members])).digest('hex');
  const preview={...plan,target,memberCount:members.length,token:randomBytes(18).toString('base64url')};
  return {preview,signature,choice,ids,platform};
 }

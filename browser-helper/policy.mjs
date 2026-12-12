@@ -47,16 +47,14 @@ export function reconcile(job,playlist,hash){
 export function needsReview(entry){
  return ['credits','spelling','conflict','duration'].includes(entry?.risk)||entry?.kind==='preselected'&&!entry.userReviewed;
 }
-// Keep user decisions separate from automatic suggestions, including after a mode change.
-export function selected(entry,selectionMode='strict'){
- if(entry?.status==='pending')return entry.checked===true;
- if(entry?.status!=='matched')return false;
- return entry.checked??(selectionMode==='relaxed'||!needsReview(entry));
+// Review warnings never deselect a recommendation. Retrying a submission is always opt-in.
+export function selected(entry){
+ return entry?.status==='matched'?entry.checked!==false:entry?.status==='pending'&&entry.checked===true;
 }
 
 export function uniqueTarget(matches){if(matches.length>1)throw Error('存在多个同名歌单，请先在 Apple Music 区分名称');return matches[0]||null}
 
-export function needsContinuedMatch(entry,selectionMode){
+export function needsContinuedMatch(entry){
  if(['added','existing','pending','shelved'].includes(entry?.status))return false;
- return !selected(entry,selectionMode);
+ return !selected(entry);
 }

@@ -210,7 +210,7 @@ async function scan(...args){
 async function scanTracks(mode,index,override,resume=false){
  job.phase='scanning';let errors=0,auto=0,review=0,missing=0,failed=0;
  const indices=job.playlist.tracks.map((_,i)=>i).filter(i=>{
-  const e=job.entries[i];if(resume)return needsContinuedMatch(e,job.selectionMode);
+  const e=job.entries[i];if(resume)return needsContinuedMatch(e);
   if(['added','existing','pending','shelved'].includes(e?.status))return false;
   if(e?.userReviewed&&index==null)return false;
   return index!=null?i===index:!e?.candidate;
@@ -234,7 +234,7 @@ async function scanTracks(mode,index,override,resume=false){
    const previous=original?.previous;
    const changed=previous?{previous,checked:false,risk:'credits',reason:'来源信息已变化，请重新核对。'+match.reason}:{};
    job.entries[i]={...match,...changed,reading:override,mode,status:decision.candidate?'matched':ordered.length?'review':'unmatched',candidates:ordered};
-   if(selected(job.entries[i],job.selectionMode))auto++;else if(ordered.length)review++;else missing++;errors=0;
+   if(selected(job.entries[i]))auto++;else if(ordered.length)review++;else missing++;errors=0;
   }
   catch(e){if(job.entries[i]!==original)continue;failed++;if(job.entries[i]?.candidate)job.entries[i].error=e.message;else job.entries[i]={status:'search_error',error:e.message,previous:original?.previous};if(++errors>=3){await save();throw Error('连续三次搜索失败，已暂停。请检查目标播放器网页后继续匹配。')}}
   await save();
@@ -418,12 +418,6 @@ const server=http.createServer(async(req,res)=>{
   else if(req.url==='/continue'){
    if(!job||d.hash!==job.hash)throw Error('任务已改变');
    run(()=>scan('auto',undefined,undefined,true));
-  }else if(req.url==='/selection-mode'){
-   if(!job||job.hash!==d.hash)throw Error('任务已改变');
-   if(!['strict','relaxed'].includes(d.selectionMode))throw Error('请选择匹配策略');
-   job.selectionMode=d.selectionMode;
-   await save();
-   message='已切换为'+(job.selectionMode==='strict'?'严格':'宽松')+'匹配，保留手动勾选和取消。';
   }else if(req.url==='/check'){
    if(!job||d.hash!==job.hash||typeof d.checked!=='boolean')throw Error('任务已改变');
    const e=job.entries[d.index];
@@ -437,13 +431,11 @@ const server=http.createServer(async(req,res)=>{
   }else if(req.url==='/recheck'){if(!job||d.hash!==job.hash)throw Error('任务已改变');run(recheck)
   }else if(req.url==='/scan'){
    const playlist=validateJob(d.playlist);const hash=createHash('sha256').update(JSON.stringify(playlist)).digest('hex');
-   if(d.selectionMode!==undefined&&!['strict','relaxed'].includes(d.selectionMode))throw Error('请选择匹配策略');
    if(d.index!=null&&(!job||job.hash!==d.hash||!Number.isInteger(d.index)||!playlist.tracks[d.index]))throw Error('任务已改变，请重新核对');
    if(job?.hash!==hash){
     if(job)await writeFile(path.join(dir,targetPlatform+'-previous-job.json'),JSON.stringify(job));
     job=reconcile(job,playlist,hash);
    }
-   if(d.selectionMode!==undefined)job.selectionMode=d.selectionMode;
    await save();run(()=>scan(['auto','smart','romaji'].includes(d.mode)?d.mode:'exact',d.index,d.reading));
   }else if(req.url==='/select'){
    if(d.hash!==job?.hash)throw Error('任务已改变，请刷新进度后重试');

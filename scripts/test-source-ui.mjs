@@ -39,8 +39,7 @@ try{
  let helperJob,matching=false;
  await p.route('http://127.0.0.1:17321/**',async route=>{
   if(new URL(route.request().url()).pathname.endsWith('/scan')){
-   const {playlist,selectionMode}=route.request().postDataJSON();
-   assert.equal(selectionMode,'strict');
+   const {playlist}=route.request().postDataJSON();
    matching=true;
    helperJob={hash:'review-test',playlist,entries:{0:{status:'matched',risk:'consistent',candidates:[{id:'live',name:'Apple (Live)',artist:'Singer'}]},1:{status:'matched',risk:'credits',reason:'唯一候选，完整艺人署名对应',candidate:{id:'unique',name:'Destination',artist:'Singer'}}}};
   }
@@ -61,11 +60,9 @@ try{
  await panel.getByText('Apple (Live)',{exact:true}).first().waitFor();
  await panel.getByLabel('核对视图').selectOption('review');
  assert.equal(await panel.locator('tbody tr').count(),1);
- assert.equal(await panel.getByLabel('浏览器选择 Missing').isChecked(),false);
+ assert.equal(await panel.getByLabel('浏览器选择 Missing').isChecked(),true);
  assert.match(await panel.locator('tbody tr').innerText(),/Destination · Singer/);
  assert.match(await panel.locator('tbody tr').innerText(),/唯一候选，完整艺人署名对应/);
- await panel.getByLabel('浏览器选择 Missing').click();
- await panel.locator('input[aria-label="浏览器选择 Missing"]:checked').waitFor();
  await panel.getByLabel('浏览器选择 Missing').click();
  await panel.locator('input[aria-label="浏览器选择 Missing"]:not(:checked)').waitFor();
  await panel.getByRole('button',{name:'继续匹配'}).click();
@@ -102,6 +99,7 @@ try{
   await pane.getByRole('button',{name:'继续匹配'}).waitFor();
   assert.ok(await pane.getByRole('button',{name:'下载报告'}).isVisible());
   const rowText=await pane.locator('tbody tr').last().innerText();
+  assert.equal(await pane.getByLabel('浏览器选择 Missing').isChecked(),true);
   assert.match(rowText,/Missing · Singer/);assert.match(rowText,/唯一候选，完整艺人署名对应/);
   assert.equal(await pane.getByRole('textbox',{name:/目标歌单链接/}).count(),0);
  }

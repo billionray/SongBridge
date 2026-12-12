@@ -24,8 +24,7 @@ try{
     const d=req.postDataJSON();assert.equal(d.hash,job.hash);
     const old=state.preview;
     state={protocol,job,running:false,operation:state.operation+1};
-    if(url.pathname==='/selection-mode')job.selectionMode=d.selectionMode;
-    else if(url.pathname==='/targets')state.targets=library;
+    if(url.pathname==='/targets')state.targets=library;
     else if(url.pathname==='/preview'){
      lastChoice=d.choice;
      const target=chooseDestination(library,d.choice,job);
@@ -45,11 +44,8 @@ try{
  const button=name=>p.getByRole('button',{name,exact:true});
  await p.getByLabel('助手连接码',{exact:true}).fill('demo');
  await button('恢复本地任务').click();
- const policy=p.getByLabel('匹配策略',{exact:true});
- assert.equal(await policy.inputValue(),'strict');
- await p.getByText('已勾选 2 首',{exact:true}).waitFor();
- await policy.selectOption('relaxed');
  await p.getByText('已勾选 3 首',{exact:true}).waitFor();
+ assert.equal(await p.getByLabel('匹配策略',{exact:true}).count(),0);
  await button('预览导入').click();
  const dialog=p.getByRole('dialog',{name:'导入预览'});
  await dialog.waitFor();
@@ -59,6 +55,7 @@ try{
  await dialog.getByLabel('目标歌单',{exact:true}).selectOption(library[1].url);
  await button('生成预览').click();
  await button('确认导入 1 首').waitFor();
+ await dialog.getByText('1 首建议核对版本。',{exact:true}).waitFor();
  assert.equal(await dialog.locator('a').getAttribute('href'),library[1].url);
  assert.equal(lastChoice.url,library[1].url);
  for(const group of ['待新增','已存在','源内重复','版本待确认','提交待复核','未找到或未匹配','未勾选']){

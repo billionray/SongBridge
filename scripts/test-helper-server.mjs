@@ -179,22 +179,20 @@ try{
  assert.equal(state.job.entries[1].status,'existing');
 
  const uncertain={...playlist,name:'版本核对',tracks:[{...first,duration:380000}]};
- state=await run('ytmusic','/scan',{playlist:uncertain,mode:'auto',selectionMode:'strict'});
- assert.equal(state.job.lastScan.auto,0);
- assert.equal(state.job.lastScan.review,1);
+ state=await run('ytmusic','/scan',{playlist:uncertain,mode:'auto'});
+ assert.equal(state.job.lastScan.auto,1);
+ assert.equal(state.job.lastScan.review,0);
  const review={hash:state.job.hash,choice:{mode:'auto'}};
- const held=await run('ytmusic','/preview',review);
- assert.deepEqual(held.preview.groups.review,[0]);
- await send('ytmusic','/selection-mode',{hash:review.hash,selectionMode:'relaxed'});
- await assert.rejects(send('ytmusic','/import',{hash:review.hash,token:held.preview.token}),/预览已失效/);
- const relaxed=await run('ytmusic','/preview',review);
- assert.deepEqual(relaxed.preview.groups.add,[0]);
- assert.deepEqual(relaxed.preview.attention,[0]);
+ const suggested=await run('ytmusic','/preview',review);
+ assert.deepEqual(suggested.preview.groups.add,[0]);
+ assert.deepEqual(suggested.preview.groups.review,[]);
+ assert.deepEqual(suggested.preview.attention,[0]);
  await send('ytmusic','/check',{hash:review.hash,index:0,checked:false});
- for(const selectionMode of ['strict','relaxed']){
-  await send('ytmusic','/selection-mode',{hash:review.hash,selectionMode});
-  assert.deepEqual((await run('ytmusic','/preview',review)).preview.groups.unselected,[0]);
- }
+ await assert.rejects(send('ytmusic','/import',{hash:review.hash,token:suggested.preview.token}),/预览已失效/);
+ const unchecked=await run('ytmusic','/preview',review);
+ assert.deepEqual(unchecked.preview.groups.unselected,[0]);
+ assert.deepEqual(unchecked.preview.groups.add,[]);
+ assert.deepEqual(unchecked.preview.attention,[]);
  assert.equal(clicks,3);
  console.log('PASS: read-only preview, ID selection, invalidation, replay refusal, helper restore, ambiguous and incomplete targets, retries, UTF-8, metadata, rescan and pause');
 }finally{

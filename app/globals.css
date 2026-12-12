@@ -65,8 +65,6 @@ th:first-child,td:first-child{padding-left:14px;font-variant-numeric:tabular-num
 .desk tbody tr{cursor:pointer}.desk tr:hover{background:#f7f7f8}.desk tr[aria-current=true]{background:var(--wash);box-shadow:inset 3px 0 var(--accent)}
 .track-link{border:0;background:none;padding:0;font-weight:600;text-align:left;overflow-wrap:anywhere}
 .row-risk,[class^=risk-]{background:#f1f1f3;color:#45454a;border-radius:5px;padding:3px 7px}.row-risk{white-space:nowrap;font-size:var(--text-caption)}
-.match-policy{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin-top:14px}
-.match-policy label{white-space:nowrap}.match-policy small{flex:1 1 310px;color:#625e63}
 .spelling,.risk-duration,.risk-spelling{background:#fff2bb}.credits,.risk-credits{background:#ffe0bc}.consistent,.risk-consistent{background:#e0f2e5}.conflict,.risk-conflict{background:#ffe0de}
 .row-risk.risk-manual,.detail-body small.risk-manual{color:#a51d28;background:#ffe0de}
 .detail-body,.desk-empty,.song-detail>p{padding:20px}.detail-body{animation:appear .18s ease}.detail-check{display:block;margin-bottom:16px}input[type=checkbox]{accent-color:var(--accent)}
