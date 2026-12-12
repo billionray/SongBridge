@@ -1,4 +1,4 @@
-export const protocol = 13;
+export const protocol = 14;
 
 export function validateJob(d){
  if(!d||typeof d.name!=='string'||!d.name.trim()||d.name.length>200||!Array.isArray(d.tracks)||!d.tracks.length||d.tracks.length>10000||d.tracks.some(t=>!t||typeof t.name!=='string'||!t.name.trim()||typeof t.artist!=='string'))throw Error('歌单格式不正确，需要名称及 1–10000 首歌曲');
@@ -44,13 +44,19 @@ export function reconcile(job,playlist,hash){
  }
  return {...job,hash,playlist,entries};
 }
-export function selected(entry){
- return entry?.status==='matched'?entry.checked!==false:entry?.status==='pending'&&entry.checked===true;
+export function needsReview(entry){
+ return ['credits','spelling','conflict','duration'].includes(entry?.risk)||entry?.kind==='preselected'&&!entry.userReviewed;
+}
+// Keep user decisions separate from automatic suggestions, including after a mode change.
+export function selected(entry,selectionMode='strict'){
+ if(entry?.status==='pending')return entry.checked===true;
+ if(entry?.status!=='matched')return false;
+ return entry.checked??(selectionMode==='relaxed'||!needsReview(entry));
 }
 
 export function uniqueTarget(matches){if(matches.length>1)throw Error('存在多个同名歌单，请先在 Apple Music 区分名称');return matches[0]||null}
 
-export function needsContinuedMatch(entry){
+export function needsContinuedMatch(entry,selectionMode){
  if(['added','existing','pending','shelved'].includes(entry?.status))return false;
- return entry?.status!=='matched'||entry.checked===false;
+ return !selected(entry,selectionMode);
 }

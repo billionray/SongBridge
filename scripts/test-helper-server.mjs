@@ -7,7 +7,9 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {uniqueTarget} from '../browser-helper/policy.mjs';
+const apple={name:'测试歌单🎧あ',url:'https://music.apple.com/cn/library/playlist/p.one'};
+const alternate={...apple,url:'https://music.apple.com/cn/library/playlist/p.two'};
+let members=[];
 
 const dir=await mkdtemp(join(tmpdir(),'songbridge-test-'));
 const file=name=>pathToFileURL(join(dir,name)).href;
@@ -58,8 +60,8 @@ try{
  }
  await stub('platform.mjs',{playerSession:()=>({close:async()=>{},getPage:async()=>page,read:op=>op(page)})});
  await stub('membership.mjs',{
-  findTarget:async()=>duplicates?uniqueTarget([{},{}]):{name:playlist.name,url:'https://music.apple.com/cn/library/playlist/p.one'},
-  readMembers:async()=>({members:[],complete})
+  listAppleTargets:async()=>duplicates?[apple,alternate]:[apple],
+  readMembers:async()=>({members,complete})
  });
  await stub('web.mjs',{search:async()=>{scans++;return [{...candidate,isrc:undefined}]},
   locateSelected:async()=>candidate,openSongMenu:async()=>{},openPlaylistMenu:async()=>{},waitForAddFeedback:async()=>{}});
@@ -69,13 +71,18 @@ try{
   await assert.rejects(send('spotify','/stop',{operation:status.operation-1}),/任务已改变/);
   await send('spotify','/stop',{operation:status.operation});
  }
- await stub('target-playlist.mjs',{resolvePlayerTarget:async(p,platform,name,create,beforeCreate)=>{
-  if(stopAt==='create'){await stop();await beforeCreate();creates++}
+ await stub('target-playlist.mjs',{
+  listPlayerTargets:async()=>stopAt==='create'?[]:[{name:playlist.name,url:'mock'}],
+  resolvePlayerTarget:async(p,platform,name,create,beforeCreate)=>{
+  if(stopAt==='create')await stop();
+  if(create){await beforeCreate();creates++}
   return {name,url:'mock'};
  }});
- await stub('platform-player.mjs',{writePlayer:async(p,platform,url,ids,progress,beforeSubmit)=>{
+ await stub('platform-player.mjs',{searchPlayer:async()=>[candidate],readDestination:async()=>({members:[]}),writePlayer:async(p,platform,url,ids,progress,beforeSubmit)=>{
   if(stopAt==='write')await stop();
-  await beforeSubmit();clicks++;throw Error('未收到回执');
+  await beforeSubmit();clicks++;
+  if(platform==='ytmusic')return {added:1,skipped:0};
+  throw Error('未收到回执');
  }});
  mock.method(http,'createServer',handler=>{
   receive=handler;
@@ -88,19 +95,42 @@ try{
  const restored=await send('ytmusic','/status');
  assert.equal(restored.job.entries[0].checked,false);
  assert.equal(restored.tasks.length,3);
- const batch={hash:'init',indices:[0]};
- let state=await run('apple','/import',batch);
+ const batch={hash:'init',choice:{mode:'auto'}};
+ const confirm=(platform,preview)=>run(platform,'/import',{hash:'init',token:preview.token});
+ await assert.rejects(send('apple','/import',{hash:'init',indices:[0]}),/预览已失效/);
+ let state=await run('apple','/targets',{hash:'init'});
+ assert.deepEqual(state.targets,[apple,alternate]);
+ state=await run('apple','/preview',batch);
  assert.match(state.message,/多个同名/);
- duplicates=false;
- state=await run('apple','/import',batch);
+ const explicit={hash:'init',choice:{mode:'existing',...alternate}};
+ state=await run('apple','/preview',explicit);
  assert.match(state.message,/不完整/);
- assert.equal(clicks,0);
  complete=true;
- state=await run('apple','/import',batch);
+ state=await run('apple','/preview',explicit);
+ assert.equal(state.preview.target.url,alternate.url);
+ assert.ok(state.preview.target.ambiguous);
+ assert.deepEqual(state.preview.groups.add,[0]);
+ assert.deepEqual(state.job, {...initial,phase:'paused'});
+ assert.equal(clicks,0);
+ const old=state.preview;
+ members=[{id:'other'}];
+ state=await confirm('apple',old);
+ assert.match(state.message,/变化/);
+ await assert.rejects(confirm('apple',old),/预览已失效/);
+ assert.equal(clicks,0);
+ duplicates=false;
+ state=await run('apple','/preview',batch);
+ await send('apple','/check',{hash:'init',index:0,checked:false});
+ await assert.rejects(confirm('apple',state.preview),/预览已失效/);
+ await send('apple','/check',{hash:'init',index:0,checked:true});
+ state=await run('apple','/preview',batch);
+ state=await confirm('apple',state.preview);
  assert.equal(clicks,1);
  assert.equal(state.job.entries[0].status,'pending');
  assert.equal(state.job.entries[0].checked,false);
- state=await run('apple','/import',batch);
+ state=await run('apple','/preview',batch);
+ assert.deepEqual(state.preview.groups.pending,[0]);
+ state=await confirm('apple',state.preview);
  assert.equal(clicks,1);
  assert.equal(state.job.phase,'error');
  const changed={...playlist,tracks:[{...first,isrc:'XX2'}]};
@@ -116,7 +146,9 @@ try{
  assert.equal(scans,2);
  assert.equal(state.job.entries[0].status,'matched');
  for(stopAt of ['create','write']){
-  state=await run('spotify','/import',batch);
+  state=await run('spotify','/preview',batch);
+  assert.equal(creates,0);
+  state=await confirm('spotify',state.preview);
   assert.equal(state.job.phase,'paused');
   assert.equal(state.job.entries[0].status,'matched');
   assert.equal(!!state.job.creationAttempted,false);
@@ -124,12 +156,47 @@ try{
  assert.equal(creates,0);
  assert.equal(clicks,1);
  stopAt='';
- await run('spotify','/import',batch);
+ const planned=await run('spotify','/preview',batch);
+ await confirm('spotify',planned.preview);
  const saved=JSON.parse(await readFile(join(dir,'.state','spotify-job.json'),'utf8'));
  assert.equal(saved.entries[0].status,'pending');
  assert.equal(saved.entries[0].checked,false);
  assert.equal(clicks,2);
- console.log('PASS: helper restore, ambiguous and incomplete targets, retries, UTF-8, metadata, rescan and pause');
+
+ const repeated={...playlist,tracks:[first,{...first,entryId:'4'}]};
+ state=await run('ytmusic','/scan',{playlist:repeated,mode:'exact'});
+ const nextHash=state.job.hash;
+ const requested={hash:nextHash,choice:{mode:'new',name:'旅行'}};
+ state=await run('ytmusic','/preview',requested);
+ assert.equal(creates,0);
+ assert.deepEqual(state.preview.groups.add,[0]);
+ assert.deepEqual(state.preview.groups.duplicate,[1]);
+ state=await run('ytmusic','/import',{hash:nextHash,token:state.preview.token});
+ assert.equal(creates,1);assert.equal(clicks,3);
+ assert.equal(state.job.target.name,'旅行');
+ assert.equal(state.job.playlist.name,playlist.name);
+ assert.equal(state.job.entries[0].status,'added');
+ assert.equal(state.job.entries[1].status,'existing');
+
+ const uncertain={...playlist,name:'版本核对',tracks:[{...first,duration:380000}]};
+ state=await run('ytmusic','/scan',{playlist:uncertain,mode:'auto',selectionMode:'strict'});
+ assert.equal(state.job.lastScan.auto,0);
+ assert.equal(state.job.lastScan.review,1);
+ const review={hash:state.job.hash,choice:{mode:'auto'}};
+ const held=await run('ytmusic','/preview',review);
+ assert.deepEqual(held.preview.groups.review,[0]);
+ await send('ytmusic','/selection-mode',{hash:review.hash,selectionMode:'relaxed'});
+ await assert.rejects(send('ytmusic','/import',{hash:review.hash,token:held.preview.token}),/预览已失效/);
+ const relaxed=await run('ytmusic','/preview',review);
+ assert.deepEqual(relaxed.preview.groups.add,[0]);
+ assert.deepEqual(relaxed.preview.attention,[0]);
+ await send('ytmusic','/check',{hash:review.hash,index:0,checked:false});
+ for(const selectionMode of ['strict','relaxed']){
+  await send('ytmusic','/selection-mode',{hash:review.hash,selectionMode});
+  assert.deepEqual((await run('ytmusic','/preview',review)).preview.groups.unselected,[0]);
+ }
+ assert.equal(clicks,3);
+ console.log('PASS: read-only preview, ID selection, invalidation, replay refusal, helper restore, ambiguous and incomplete targets, retries, UTF-8, metadata, rescan and pause');
 }finally{
  await helper?.close();
  mock.restoreAll();

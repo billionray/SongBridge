@@ -2,8 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {prepare,rank,originalQuery,matchTrack} from './matching.mjs';
 import {reading} from './reading.mjs';
+import {selected} from './policy.mjs';
 
 const song=(name,artist,extra={})=>({id:'good',name,artist,...extra});
+test('严格匹配保留低置信推荐，宽松匹配可勾选，手动决定优先',async()=>{
+ const track=song('One','Alpha',{duration:180000});
+ for(const candidate of [song('Other','Alpha'),song('One','Beta'),song('One (Live)','Alpha'),song('One','Alpha / Beta'),song('One','Alpha',{duration:380000})]){
+  const result=await matchTrack(track,'auto',reading,async function*(){yield [candidate]});
+  const e={...result,status:'matched'};
+  assert.equal(e.candidate?.id,'good',candidate.name);
+  assert.equal(selected(e),false,e.reason);
+  assert.equal(selected(e,'relaxed'),true);
+  assert.equal(selected({...e,checked:true}),true);
+  assert.equal(selected({...e,checked:false},'relaxed'),false);
+ }
+});
+test('时长差异超过四秒时继续读取展开页，优先选中时长接近的版本',async()=>{
+ const track=song('One','Alpha',{album:'Wish',duration:180000});
+ const distant={...track,id:'far',duration:380000};
+ const near={...track,id:'near',duration:184000,album:'Another'};
+ const single=await match(track,[distant]);
+ assert.equal(single.risk,'duration');assert.match(single.reason,/200 秒/);
+ const result=await matchTrack(track,'auto',reading,async function*(){yield [distant];yield [near]});
+ assert.equal(result.candidate.id,'near');
+ assert.equal(result.risk,'consistent');
+});
 async function match(t,list,mode='smart',override){
  const source=await prepare(t,mode,reading,override);
  return rank(t,list,mode,source,reading);

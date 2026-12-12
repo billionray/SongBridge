@@ -31,7 +31,7 @@ async function scroll(page,reset=false){return page.getByRole('main').evaluate((
  return nodes.map(n=>[Math.round(n.scrollTop),n.scrollHeight,n.clientHeight]);
 },reset)}
 const cards=page=>page.locator('[data-testid="lockup-virtual-scrolling-row"] [data-testid="product-lockup"]');
-export async function findTarget(page,name){
+export async function listAppleTargets(page,checkActive=()=>{}){
  await page.goto('https://music.apple.com/cn/library/all-playlists',{waitUntil:'domcontentloaded',timeout:30000});
  const main=page.getByRole('main');
  // The library can briefly display its empty placeholder while loading.
@@ -41,29 +41,43 @@ export async function findTarget(page,name){
   if(!await cards(page).count()){
    const side=await page.getByRole('navigation').getByRole('list',{name:'播放列表',exact:true}).getByRole('button').count();
    if(side>1)throw Error('歌单列表尚未完成加载，请稍后重试');
-   if(await main.getByRole('heading',{name:'将音乐添加到资料库中',exact:true}).isVisible())return null;
+   if(await main.getByRole('heading',{name:'将音乐添加到资料库中',exact:true}).isVisible())return [];
    throw Error('无法读取歌单列表，已停止');
   }
  }
  await scroll(page,true);let stable=0,prev='';const found=new Map();
  for(let n=0;n<500;n++){
+  checkActive();
   const items=await cards(page).evaluateAll(ns=>ns.map(el=>{
    const row=el.closest('[data-testid="lockup-virtual-scrolling-row"]');
-   const href=el.querySelector('a[href*="/library/playlist/"]')?.pathname;
+   const link=el.querySelector('a[href*="/library/playlist/"]');
+   const href=link?.origin==='https://music.apple.com'?link.pathname:null;
    const position=href||[row.style.top||row.offsetTop,[...row.querySelectorAll('[data-testid="product-lockup"]')].indexOf(el)].join('|');
-   return {name:el.querySelector('[data-testid="product-lockup-title"]')?.textContent?.trim(),position};
+   return {name:el.querySelector('[data-testid="product-lockup-title"]')?.textContent?.trim(),position,href};
   }));
-  uniqueTarget(items.filter(item=>item.name===name.trim()));
-  for(const item of items)if(item.name===name.trim())found.set(item.position,item);
-  uniqueTarget([...found.values()]);
+  for(const item of items){
+   if(!item.name)continue;
+   const id=item.href?.match(/^\/(?:[a-z]{2}\/)?library\/playlist\/(p\.[\w-]+)\/?$/i)?.[1];
+   const url=id?'https://music.apple.com/cn/library/playlist/'+id:null;
+   found.set(id||item.position,{name:item.name,url});
+  }
   const pos=await scroll(page);const sig=JSON.stringify([pos,items]);stable=sig===prev?stable+1:0;prev=sig;
   if(stable===3||stable===4){await page.waitForTimeout(stable===3?5000:10000);continue}if(stable>=5)break;
   if(n===499)throw Error('歌单列表尚未完整读取，已停止');
   await page.waitForTimeout(500);
  }
- if(!found.size)return null;
+ return [...found.values()];
+}
+
+export async function findTarget(page,name,items,checkActive=()=>{}){
+ const matches=(items??await listAppleTargets(page,checkActive)).filter(item=>item.name===name.trim());
+ const target=uniqueTarget(matches);
+ if(!target||target.url)return target;
+ // Some Apple cards expose their library ID only after opening the playlist.
+ const main=page.getByRole('main');
  await scroll(page,true);
  for(let n=0;n<500;n++){
+  checkActive();
   const matches=cards(page).filter({has:page.locator('[data-testid="product-lockup-title"]').filter({hasText:new RegExp('^'+name.trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$')})});
   if(await matches.count()===1){await matches.getByRole('link',{name:name.trim(),exact:true}).click();await main.getByRole('heading',{name,exact:true}).waitFor({timeout:30000});const url=page.url();if(!/^https:\/\/music\.apple\.com\/(?:cn\/)?library\/playlist\//.test(url))throw Error('目标不是资料库歌单，已停止');return {url,name}}
   await scroll(page);await page.waitForTimeout(400);

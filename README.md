@@ -10,7 +10,15 @@
 
 Windows 在解压目录内用 PowerShell 执行 `.\start.ps1`。macOS 双击 `start.command`。需要 Node.js 22+。覆盖更新时保留 `.state`。
 
-1.0.1 的网页与助手使用协议 13，需一起更新。请从当前站点下载助手，关闭旧助手后覆盖解压并重启。可在首页输入连接码恢复本地任务。目标歌单重名或无法确认已完整读取时会停止写入。详见[助手说明](browser-helper/README.md)。
+1.1.0 的网页与助手使用协议 14，需一起更新。请从当前站点下载助手，关闭旧助手后覆盖解压并重启。可在首页输入连接码恢复本地任务。详见[助手说明](browser-helper/README.md)。
+
+## 匹配与导入预览
+
+默认使用严格匹配。只有单项证据的候选、替代版本、署名存疑或时长相差超过 4 秒的推荐，需要手动勾选。切换到宽松匹配可一并勾选这些推荐，已手动勾选或取消的歌曲保留原选择。
+
+完成匹配后点「预览导入」，可以沿用同名歌单、从播放器资料库选择已有歌单，或指定新歌单名称。预览按目标歌曲 ID 统计新增、已存在和重复项，还可以逐首核对未确认版本、待复核提交及遗漏歌曲。
+
+只有最终确认后才会创建歌单或添加歌曲。目标、勾选或歌曲版本发生变化时需要重新预览。重名时请按歌单链接和 ID 选择。若播放器菜单无法辨认所选 ID 或目标清单没有读全，助手将停止写入。
 
 ## 开发和验证
 
@@ -25,6 +33,10 @@ npm test
 node scripts/test-spotify.mjs
 node scripts/test-deployment.mjs
 node --test browser-helper/tests.mjs browser-helper/*.test.mjs
+node scripts/test-source-ui.mjs
+node scripts/test-preview-ui.mjs
+node scripts/test-player-web.mjs
+node scripts/test-large-playlist.mjs
 npm run dev
 ```
 

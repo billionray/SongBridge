@@ -92,7 +92,7 @@ export async function resolveTargetButton(page,name,target){
   if(visible.some(v=>v.id))throw new TargetError('菜单中的歌单 ID 与已保存的目标不符');
  }
  // The caller has already verified uniqueness in the library for this batch.
- if(visible.length===1&&!visible[0].id&&target.url)return visible[0].item;
+ if(!target.ambiguous&&visible.length===1&&!visible[0].id&&target.url)return visible[0].item;
  throw new TargetError('无法区分多个同名目标，请在资料库核对歌单名称');
 }
 export async function waitForAddFeedback(page){

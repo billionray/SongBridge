@@ -101,3 +101,50 @@ test('只读播放器搜索允许一次超时重试，暂停后不重试',async(
  await assert.rejects(searchPlayer(page,'spotify','One'),/Timeout/);assert.equal(attempts,2);
  await assert.rejects(searchPlayer(page,'spotify','One',()=>true),/Timeout/);assert.equal(attempts,3);
 });
+
+test('已有目标必须来自当前资料库，重名须按 ID 选择，指定新名称不可覆盖现有歌单',async()=>{
+ const {chooseDestination}=await import('./preview.mjs');
+ const job={playlist:{name:'Mix'}};
+ const one={name:'Mix',url:'https://music.apple.com/cn/library/playlist/p.one'};
+ const two={...one,url:one.url.replace('one','two')};
+ const items=[one,two];
+ assert.throws(()=>chooseDestination(items,{mode:'auto'},job),/多个同名/);
+ assert.throws(()=>chooseDestination(items,{mode:'existing',name:'Mix',url:'unknown'},job),/移除或改名/);
+ assert.throws(()=>chooseDestination(items,{mode:'new',name:' Mix '},job),/已存在/);
+ assert.deepEqual(chooseDestination(items,{mode:'existing',...two},job),{...two,ambiguous:true});
+ assert.equal(chooseDestination([],{mode:'new',name:' 通勤 '},job).name,'通勤');
+ const {resolveTargetButton}=await import('./web.mjs');
+ const item={isVisible:async()=>true,evaluate:async()=>[]};
+ const menu={last:()=>menu,getByRole:()=>menu,all:async()=>[item]};
+ await assert.rejects(resolveTargetButton(menu,'Mix',{...two,ambiguous:true}),/无法区分/);
+});
+
+test('预览每个来源条目只归一类，换目标默认不重复导入上次已确认和待复核歌曲',async()=>{
+ const {classify}=await import('./preview.mjs');
+ const statuses=['added','existing','pending','matched','matched','matched','review','unmatched','matched'];
+ const entries=statuses.map((status,i)=>({status,candidate:i===6||i===7?undefined:{id:String(i===4?3:i)},checked:i!==8}));
+ const job={target:{url:'old'},playlist:{tracks:statuses},entries};
+ const before=JSON.stringify(job);
+ const normal=classify(job,{url:'new'},new Set(['5']));
+ assert.deepEqual(normal.groups,{add:[3],existing:[5],duplicate:[4],review:[6],pending:[2],missing:[7],unselected:[0,1,8]});
+ const optedIn=classify(job,{url:'new'},new Set(['5']),true);
+ assert.deepEqual(optedIn.groups.add,[0,1,3]);
+ const same=classify(job,{url:'old'},new Set(['0','1','5']));
+ assert.deepEqual(same.retries,[2]);
+ assert.deepEqual(same.groups.existing,[0,1,5]);
+ assert.equal(JSON.stringify(job),before);
+});
+
+test('同一歌曲有待复核提交时，重复来源不能绕过手动重试',async()=>{
+ const {classify}=await import('./preview.mjs');
+ const candidate={id:'1'},target={url:'old'};
+ const entries=[{status:'matched',candidate},{status:'pending',candidate,checked:false}];
+ const job={target,playlist:{tracks:[{},{}]},entries};
+ const result=()=>classify(job,target,new Set());
+ assert.deepEqual(result().groups.add,[]);
+ assert.deepEqual(result().groups.pending,[0,1]);
+ entries[1].checked=true;
+ assert.deepEqual(result().groups.add,[1]);
+ assert.deepEqual(result().groups.duplicate,[0]);
+ assert.deepEqual(result().retries,[1]);
+});

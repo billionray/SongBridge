@@ -8,7 +8,7 @@ function RecordingInfo({label,song}:{label:string;song:Recording}){
 }
 type Props={recordingLabel?:string;recording?:(index:number)=>Recording|undefined;tracks:Song[];rows:DeskRow[];detail:(index:number)=>ReactNode;review:boolean;name:string};
 function needsAttention(row:DeskRow){
- return ['spelling','credits','conflict'].includes(row.risk??'')||['需手选','搜索失败','待核对','未提交'].includes(row.status);
+ return ['spelling','credits','conflict','duration'].includes(row.risk??'')||['需手选','搜索失败','待核对','未提交'].includes(row.status);
 }
 type View='all'|'unchecked'|'review';
 export default function ReviewDesk({tracks,rows,detail,review,name,recording,recordingLabel="Apple Music"}:Props){

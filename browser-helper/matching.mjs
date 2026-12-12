@@ -351,8 +351,19 @@ function evaluate(t,c,l,r,mode){
   abbreviated?'艺人仅署姓或名：'+primary.person+' / '+other.person:partial?'主艺人对应，合作署名有差异':albumAlias?albumReason+'，'+(voiceReason||'歌曲及署名待核对'):!title?'歌名未对应':!artists?'演唱者不同或署名未确认':
   (translatedTitle?'歌名为已核对的双语写法':title===3?'歌名一致':'歌名读音一致')+'，'+(phonetic?'艺人读音一致':'艺人对应'));
  const delta=t.duration>0&&c.duration>0?Math.abs(t.duration-c.duration):Infinity;
- return {c,risk,singleReason,strongEdition:!!title&&strength>=4&&!dictionaryMatch&&!conflict&&left.every(x=>right.some(y=>matched(x,y)>=4&&Boolean(x.actor)===Boolean(y.actor))),albumAlias,dictionaryMatch,shortIdentity:abbreviated?latin(personalReading(other.person,r)):null,plausible:!!(title||fuzzyTitle||isrc||albumAlias),priority:selectable?(albumAlias?0.5:dictionaryMatch||fuzzy||partial||weak||cvApprox||abbreviated?1:2):0,exact:exact||isrc,reason,
+ return {c,risk,isrc,singleReason,strongEdition:!!title&&strength>=4&&!dictionaryMatch&&!conflict&&left.every(x=>right.some(y=>matched(x,y)>=4&&Boolean(x.actor)===Boolean(y.actor))),albumAlias,dictionaryMatch,shortIdentity:abbreviated?latin(personalReading(other.person,r)):null,plausible:!!(title||fuzzyTitle||isrc||albumAlias),priority:selectable?(albumAlias?0.5:dictionaryMatch||fuzzy||partial||weak||cvApprox||abbreviated?1:2):0,exact:exact||isrc,reason,
   score:(isrc?1000:0)+(title?30:0)+(artists&&!weak?15:primaryExact?10:0)+titleFit.score+artistFit.score+albumScore,album:!!album,delta};
+}
+// Apply the same four-second tolerance used for corroborating recording identity.
+export function durationWarning(track,candidate){
+ if(!(track?.duration>0&&candidate?.duration>0))return '';
+ const delta=Math.abs(track.duration-candidate.duration);
+ return delta>4000?'时长相差 '+Math.ceil(delta/1000)+' 秒，请核对版本':'';
+}
+function compareResults(a,b){
+ return b.priority-a.priority||Number(b.isrc)-Number(a.isrc)||
+  Number(a.risk==='duration')-Number(b.risk==='duration')||
+  b.score-a.score||Number(b.album)-Number(a.album)||a.delta-b.delta;
 }
 export async function rank(t,candidates,mode,source,convert,localized=new Map()){
  const results=[];
@@ -369,16 +380,20 @@ export async function rank(t,candidates,mode,source,convert,localized=new Map())
     }
    }
   }
+  const warning=durationWarning(t,c);
+  if(result.risk==='consistent'&&warning){
+   result.risk='duration';result.reason=warning+'。'+result.reason;
+  }
   if(result.plausible)results.push(result);
  }
- results.sort((a,b)=>b.priority-a.priority||b.score-a.score||Number(b.album)-Number(a.album)||a.delta-b.delta);
+ results.sort(compareResults);
  const identities=new Set(results.filter(x=>x.shortIdentity&&x.priority).map(x=>x.shortIdentity));
  if(identities.size>1){
   const backed=new Set(results.filter(x=>x.priority&&x.shortIdentity&&(x.album||x.delta<=4000)).map(x=>x.shortIdentity));
   for(const x of results)if(x.shortIdentity&&(backed.size!==1||!backed.has(x.shortIdentity))){
    x.priority=0;x.reason='简称对应多个艺人，请核对完整署名';
   }
-  results.sort((a,b)=>b.priority-a.priority||b.score-a.score||Number(b.album)-Number(a.album)||a.delta-b.delta);
+  results.sort(compareResults);
  }
  const [first,second]=results;
  const tied=first?.priority>0&&second?.priority===first.priority&&first.score===second.score&&first.album===second.album&&first.delta===second.delta;
@@ -388,7 +403,7 @@ export async function rank(t,candidates,mode,source,convert,localized=new Map())
  const sameEdition=tied&&peers.every(x=>x.strongEdition)&&new Set(peers.map(x=>norm(x.c.isrc)).filter(Boolean)).size<=1;
  const check=best&&(best.priority<=1||tied&&!sameEdition);
  return {candidate:best?.c,albumAlias:!!best?.albumAlias,dictionaryMatch:!!best?.dictionaryMatch,tied:!!tied,kind:check?'preselected':best?(best.exact?'exact':mode):'review',risk:first?(tied&&!sameEdition&&first.risk==='consistent'?'spelling':first.risk):'none',
-  reason:ambiguousAlbum?'同名歌曲及相近专辑对应多个演唱者，请核对艺人':check?'已预选 · '+(tied?'多个候选证据相当，按搜索顺序选中首个发行版本。':'')+first.reason:first?.reason||'未找到歌曲',
+  reason:ambiguousAlbum?'同名歌曲及相近专辑对应多个演唱者，请核对艺人':check?'推荐 · '+(tied?'多个候选证据相当，按搜索顺序选中首个发行版本。':'')+first.reason:first?.reason||'未找到歌曲',
   ordered:results.map(x=>({...x.c,matchReason:x.reason}))};
 }
 
@@ -491,7 +506,7 @@ export async function matchTrack(track,mode,convert,search,override,stopped=()=>
   alternatives.sort((a,b)=>a.order-b.order||b.score-a.score);
   const best=alternatives[0];
   if(best){
-   const reason='未找到原版，已预选替代版本：'+best.version;
+   const reason='未找到原版，推荐替代版本：'+best.version;
    decision={candidate:best.c,kind:'preselected',risk:'credits',reason,ordered:[{...best.c,matchReason:reason},...(decision?.ordered||[]).filter(c=>c.id!==best.c.id)]};
   }
  }

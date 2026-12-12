@@ -22,5 +22,5 @@ jobs:
       - run: npm run build && npm test && node scripts/test-spotify.mjs
       - run: node scripts/test-deployment.mjs
       - run: node --test browser-helper/tests.mjs browser-helper/*.test.mjs
-      - run: node scripts/test-source-ui.mjs && node scripts/test-player-web.mjs && node scripts/test-large-playlist.mjs
+      - run: node scripts/test-source-ui.mjs && node scripts/test-preview-ui.mjs && node scripts/test-player-web.mjs && node scripts/test-large-playlist.mjs
       - run: npx --no-install wrangler deploy --dry-run

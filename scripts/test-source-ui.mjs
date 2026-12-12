@@ -39,7 +39,8 @@ try{
  let helperJob,matching=false;
  await p.route('http://127.0.0.1:17321/**',async route=>{
   if(new URL(route.request().url()).pathname.endsWith('/scan')){
-   const {playlist}=route.request().postDataJSON();
+   const {playlist,selectionMode}=route.request().postDataJSON();
+   assert.equal(selectionMode,'strict');
    matching=true;
    helperJob={hash:'review-test',playlist,entries:{0:{status:'matched',risk:'consistent',candidates:[{id:'live',name:'Apple (Live)',artist:'Singer'}]},1:{status:'matched',risk:'credits',reason:'唯一候选，完整艺人署名对应',candidate:{id:'unique',name:'Destination',artist:'Singer'}}}};
   }
@@ -50,7 +51,7 @@ try{
    const {index,checked}=route.request().postDataJSON();helperJob.entries[index].checked=checked;
   }
   if(new URL(route.request().url()).pathname.endsWith('/continue'))assert.equal(route.request().postDataJSON().hash,helperJob.hash);
-  return route.fulfill({json:{protocol:13,job:helperJob,matching,running:matching,message:'就绪'}});
+  return route.fulfill({json:{protocol:14,job:helperJob,matching,running:matching,message:'就绪'}});
  });
  await p.getByLabel('助手连接码',{exact:true}).fill('demo');
  await p.getByRole('button',{name:'连接助手',exact:true}).click();
@@ -59,9 +60,12 @@ try{
  await panel.getByLabel('浏览器版本 1').selectOption('live');
  await panel.getByText('Apple (Live)',{exact:true}).first().waitFor();
  await panel.getByLabel('核对视图').selectOption('review');
- assert.equal(await panel.locator('tbody tr').count(),1);assert.ok(await panel.getByLabel('浏览器选择 Missing').isChecked());
+ assert.equal(await panel.locator('tbody tr').count(),1);
+ assert.equal(await panel.getByLabel('浏览器选择 Missing').isChecked(),false);
  assert.match(await panel.locator('tbody tr').innerText(),/Destination · Singer/);
  assert.match(await panel.locator('tbody tr').innerText(),/唯一候选，完整艺人署名对应/);
+ await panel.getByLabel('浏览器选择 Missing').click();
+ await panel.locator('input[aria-label="浏览器选择 Missing"]:checked').waitFor();
  await panel.getByLabel('浏览器选择 Missing').click();
  await panel.locator('input[aria-label="浏览器选择 Missing"]:not(:checked)').waitFor();
  await panel.getByRole('button',{name:'继续匹配'}).click();
@@ -70,7 +74,7 @@ try{
  assert.equal(await panel.locator('tbody tr').count(),1);
  await panel.getByLabel('浏览器选择 Missing').click();
  await panel.getByText('没有未选择的歌曲').waitFor();
- assert.ok(await panel.getByRole('button',{name:'确认并导入 2 首'}).isEnabled());
+ assert.ok(await panel.getByRole('button',{name:'预览导入'}).isEnabled());
  await panel.getByLabel('核对视图').selectOption('all');
  assert.equal(await panel.locator('tbody tr').count(),2);
  await panel.getByLabel('浏览器选择 Missing').click();
@@ -90,7 +94,7 @@ try{
     const {playlist}=route.request().postDataJSON();
     job={hash:key,playlist,entries:{1:{status:'matched',risk:'credits',reason:'唯一候选，完整艺人署名对应',candidate:{name:'Missing',artist:'Singer',id:'test'}}}};
    }
-   await route.fulfill({json:{protocol:13,job,running:false,matching:false,message:'就绪'}});
+   await route.fulfill({json:{protocol:14,job,running:false,matching:false,message:'就绪'}});
   });
   await p.getByRole('group',{name:'目标平台'}).getByRole('button',{name:target,exact:true}).click();
   const pane=p.getByRole('region',{name:target+' 导入'});
@@ -135,7 +139,7 @@ try{
    assert.equal(platform,'spotify');assert.equal(route.request().postDataJSON().operation,7);
    running=false;paused=true;
   }
-  await route.fulfill({json:{protocol:13,activePlatform:running?'spotify':null,operation:7,running,matching:running&&platform==='spotify',job:platform==='spotify'?restored:null}});
+  await route.fulfill({json:{protocol:14,activePlatform:running?'spotify':null,operation:7,running,matching:running&&platform==='spotify',job:platform==='spotify'?restored:null}});
  });
  await p.getByLabel('助手连接码',{exact:true}).fill('demo');
  await p.getByRole('button',{name:'恢复本地任务'}).click();
@@ -155,7 +159,7 @@ try{
  const updated={...restored.playlist,tracks:[{...restored.playlist.tracks[0],isrc:'XX2'}]};
  await p.locator('input[type=file]').setInputFiles({name:'updated.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(updated))});
  await spotify.getByRole('button',{name:'加载助手任务清单'}).waitFor();
- assert.equal(await spotify.getByRole('button',{name:/确认并导入/}).count(),0);
+ assert.equal(await spotify.getByRole('button',{name:/预览导入/}).count(),0);
  console.log('PASS: source loading, review, restore, reconnect, active platform pause, changed metadata and mobile navigation');
 }finally{await browser.close()}
 

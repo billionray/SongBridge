@@ -112,7 +112,7 @@ async function searchOnce(page,platform,query){
  });
  return (await snapshot(rows,platform)).filter(t=>t.id&&t.name).slice(0,12);
 }
-async function readDestination(page,platform,link,expectedName){
+export async function readDestination(page,platform,link,expectedName){
  let target;
  try{target=await readList(page,platform,link)}
  catch(error){
@@ -125,9 +125,33 @@ async function readDestination(page,platform,link,expectedName){
  }
  if(playlistUrl(platform,page.url())!==playlistUrl(platform,link)||expectedName&&target.name!==expectedName)throw new TargetError('目标歌单已改变，请重新核对');
  if(!target.complete)throw new TargetError('目标歌单读取不完整，已停止写入。请重新核对。'+(target.warning||''));
- return {name:target.name,ids:new Set(target.memberIds??target.tracks.map(t=>t.id))};
+ const members=target.memberIds??target.tracks.map(t=>t.id);
+ return {name:target.name,ids:new Set(members),members};
 }
-export async function writePlayer(page,platform,link,ids,progress,beforeSubmit=async()=>{},expectedName){
+async function destinationItem(items,platform,link,ambiguous){
+ const wanted=platform==='spotify'?link.split('/').at(-1):new URL(link).searchParams.get('list');
+ await items.first().waitFor({state:'visible'});
+ const visible=[];
+ for(const item of await items.all()){
+  if(!await item.isVisible())continue;
+  const values=await item.evaluate(el=>[
+   el.getAttribute('data-playlist-id'),el.getAttribute('data-uri'),el.getAttribute('data-id'),
+   el.data?.playlistId,el.closest('a[href]')?.href,el.querySelector('a[href]')?.href
+  ].filter(v=>typeof v==='string'&&v));
+  const ids=values.map(value=>{
+   if(value===wanted)return value;
+   if(platform==='spotify')return value.match(/(?:spotify:playlist:|\/playlist\/|^)([a-zA-Z0-9]{22})(?:[/?#]|$)/)?.[1];
+   return value.match(/[?&]list=([\w-]+)/)?.[1]??(/^[\w-]+$/.test(value)?value:null);
+  }).filter(Boolean);
+  visible.push({item,ids});
+ }
+ const exact=visible.filter(v=>v.ids.includes(wanted));
+ if(exact.length===1)return exact[0].item;
+ if(!ambiguous&&visible.length===1&&!visible[0].ids.length)return visible[0].item;
+ throw new TargetError('菜单无法唯一确认目标歌单 ID，请在播放器区分名称后重新预览');
+}
+
+export async function writePlayer(page,platform,link,ids,progress,beforeSubmit=async()=>{},expectedName,ambiguous=false){
  const target=await readDestination(page,platform,link,expectedName);
  const pending=[...new Set(ids)].filter(id=>!target.ids.has(id));
  const sp=platform==='spotify';
@@ -137,17 +161,17 @@ export async function writePlayer(page,platform,link,ids,progress,beforeSubmit=a
    await page.locator('main [data-testid="more-button"],main button[aria-haspopup="menu"]').first().click();
    const menu=page.getByRole('menuitem',{name:/Add to playlist|添加到播放列表|添加到歌单/i});
    await menu.hover();
-   const item=page.getByRole('menuitem',{name:target.name,exact:true});
-   if(!await item.count()){await menu.click();await item.waitFor()}
-   await item.waitFor({state:'visible'});
+   const options=page.getByRole('menuitem',{name:target.name,exact:true});
+   if(!await options.count())await menu.click();
+   const item=await destinationItem(options,platform,link,ambiguous);
    await beforeSubmit();
    await item.click();
   }else{
    await page.goto(hosts.ytmusic+'/watch?v='+id,{waitUntil:'domcontentloaded'});
    await page.locator('ytmusic-player-bar ytmusic-menu-renderer button').last().click();
    await page.locator('ytmusic-menu-service-item-renderer,ytmusic-menu-navigation-item-renderer').filter({hasText:/Save to playlist|Add to playlist|保存到播放列表|添加到播放列表/i}).click();
-   const item=page.locator('ytmusic-playlist-add-to-option-renderer,ytd-playlist-add-to-option-renderer').filter({has:page.getByText(target.name,{exact:true})});
-   await item.waitFor({state:'visible'});
+   const options=page.locator('ytmusic-playlist-add-to-option-renderer,ytd-playlist-add-to-option-renderer').filter({has:page.getByText(target.name,{exact:true})});
+   const item=await destinationItem(options,platform,link,ambiguous);
    await beforeSubmit();
    await item.click();
   }
